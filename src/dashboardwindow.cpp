@@ -729,7 +729,7 @@ QWidget *DashboardWindow::createCommands() {
     auto *hint=label(QStringLiteral("常用命令预设    右键表格可添加自定义 CAN 帧；发送前请确认帧 ID、帧格式及数据符合设备协议。"));
     hint->setWordWrap(true);l->addWidget(hint);
     commandTable_=table({QStringLiteral("序号"),QStringLiteral("命令名称"),QStringLiteral("帧 ID"),
-                         QStringLiteral("帧类型"),QStringLiteral("帧格式"),QStringLiteral("数据"),QStringLiteral("操作")});
+                         QStringLiteral("帧格式"),QStringLiteral("帧类型"),QStringLiteral("数据"),QStringLiteral("操作")});
     commandTable_->setContextMenuPolicy(Qt::CustomContextMenu);
     commandTable_->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
     commandTable_->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
@@ -749,7 +749,7 @@ QWidget *DashboardWindow::createCommands() {
         auto *frameFormat=new QComboBox;frameFormat->addItem(QStringLiteral("标准帧"),0);frameFormat->addItem(QStringLiteral("扩展帧"),1);
         auto *dataEdit=new QLineEdit(QStringLiteral("00"));dataEdit->setPlaceholderText(QStringLiteral("例如：01 02 03 04；最多 8 字节"));
         form->addRow(QStringLiteral("命令名称"),nameEdit);form->addRow(QStringLiteral("帧 ID"),idEdit);
-        form->addRow(QStringLiteral("帧类型"),frameType);form->addRow(QStringLiteral("帧格式"),frameFormat);
+        form->addRow(QStringLiteral("帧格式"),frameFormat);form->addRow(QStringLiteral("帧类型"),frameType);
         form->addRow(QStringLiteral("数据"),dataEdit);
         QObject::connect(frameType,qOverload<int>(&QComboBox::currentIndexChanged),&dlg,[dataEdit](int index){dataEdit->setEnabled(index==0);});
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
@@ -773,8 +773,8 @@ QWidget *DashboardWindow::createCommands() {
         auto setCell=[this,row](int col,const QString &value){auto *item=new QTableWidgetItem(value);item->setTextAlignment(col==0?Qt::AlignCenter:Qt::AlignVCenter|Qt::AlignLeft);commandTable_->setItem(row,col,item);};
         setCell(0,QString::number(row+1));setCell(1,commandName);
         setCell(2,QStringLiteral("0x%1").arg(id,extended?8:3,16,QChar('0')).toUpper().replace("0X","0x"));
-        setCell(3,remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"));
-        setCell(4,extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧"));
+        setCell(3,extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧"));
+        setCell(4,remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"));
         setCell(5,remote?QStringLiteral("—"):bytes(payload));
         auto *sendBtn=button(QStringLiteral("发送"),"primary");auto *deleteBtn=button(QStringLiteral("删除"));
         auto *actions=new QWidget;auto *actionLayout=new QHBoxLayout(actions);
@@ -785,8 +785,8 @@ QWidget *DashboardWindow::createCommands() {
             if(!can_||!can_->connected()){QMessageBox::warning(this,QStringLiteral("CAN 未连接"),QStringLiteral("请先连接 CAN 适配器。"));return;}
             QString idText=commandTable_->item(r,2)->text();idText.remove(QStringLiteral("0x"),Qt::CaseInsensitive);
             bool idOk=false;const quint32 id=idText.toUInt(&idOk,16);
-            const bool extended=commandTable_->item(r,4)->text()==QStringLiteral("扩展帧");
-            const bool remote=commandTable_->item(r,3)->text()==QStringLiteral("远程帧");
+            const bool extended=commandTable_->item(r,3)->text()==QStringLiteral("扩展帧");
+            const bool remote=commandTable_->item(r,4)->text()==QStringLiteral("远程帧");
             QByteArray payload;
             if(!remote){const QStringList tokens=commandTable_->item(r,5)->text().split(QRegularExpression(QStringLiteral("\\s+")),Qt::SkipEmptyParts);
                 for(const QString &token:tokens){bool ok=false;const uint v=token.toUInt(&ok,16);if(!ok||v>255){QMessageBox::warning(this,QStringLiteral("数据错误"),QStringLiteral("表格数据格式错误。"));return;}payload.append(char(v));}}
@@ -820,8 +820,8 @@ QWidget *DashboardWindow::createCommands() {
     manualData->setPlaceholderText(QStringLiteral("十六进制数据，最多 8 字节"));
     auto *manualSend=button(QStringLiteral("单次发送"),"primary");
     manualForm->addRow(QStringLiteral("帧 ID"),manualId);
-    manualForm->addRow(QStringLiteral("帧类型"),manualType);
     manualForm->addRow(QStringLiteral("帧格式"),manualFormat);
+    manualForm->addRow(QStringLiteral("帧类型"),manualType);
     manualForm->addRow(QStringLiteral("Data[0..7]"),manualData);
     manualForm->addRow(QString(),manualSend);
     connect(manualType,qOverload<int>(&QComboBox::currentIndexChanged),manual,
