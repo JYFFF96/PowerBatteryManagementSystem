@@ -10,6 +10,7 @@ find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets PrintSupport)
 qt_add_executable(PowerBatteryManagementSystem
     src/main.cpp
     src/dashboardwindow.h
+    src/bmslogo.h
     src/dashboardwindow.cpp
     src/bmsprotocol.h
     src/bmsprotocol.cpp
