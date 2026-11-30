@@ -843,7 +843,13 @@ QWidget *DashboardWindow::createCommands() {
         });
     };
     connect(commandTable_,&QTableWidget::customContextMenuRequested,this,[this,addCommand](const QPoint &pos){
-        QMenu menu(this);QAction *add=menu.addAction(QStringLiteral("添加新数据"));
+        QMenu menu(this);
+        menu.setStyleSheet(QStringLiteral(
+            "QMenu { background-color:#1b2636; color:#eef5ff; border:1px solid #4b6585; padding:5px; font-size:13px; }"
+            "QMenu::item { color:#eef5ff; background:transparent; padding:9px 22px; min-width:130px; }"
+            "QMenu::item:selected { background:#347bbd; color:#ffffff; border-radius:3px; }"
+            "QMenu::item:disabled { color:#748399; }"));
+        QAction *add=menu.addAction(QStringLiteral("＋ 添加新数据"));
         if(menu.exec(commandTable_->viewport()->mapToGlobal(pos))==add)addCommand();
     });
 
@@ -887,8 +893,27 @@ QWidget *DashboardWindow::createCommands() {
     auto *intervalSpin=new QSpinBox;
     intervalSpin->setRange(20,60000);
     intervalSpin->setValue(1000);
+    intervalSpin->setSingleStep(100);
     intervalSpin->setSuffix(QStringLiteral(" ms"));
+    intervalSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     intervalRow->addWidget(intervalSpin,1);
+    // Standard QSpinBox native arrows are almost invisible with the dark theme.
+    // Separate +/- controls provide larger, clearly labeled targets.
+    auto *decreaseInterval=button(QStringLiteral("−"));
+    auto *increaseInterval=button(QStringLiteral("+"));
+    for(auto *control:{decreaseInterval,increaseInterval}) {
+        control->setFixedSize(34,32);
+        control->setStyleSheet(QStringLiteral(
+            "QPushButton { background:#273b53; color:#ffffff; border:1px solid #6685a8;"
+            " border-radius:4px; font-size:18px; font-weight:700; padding:0px; }"
+            "QPushButton:hover { background:#347bbd; border-color:#86c8ff; }"
+            "QPushButton:pressed { background:#245f95; }"
+            "QPushButton:disabled { color:#748399; background:#1b2736; }"));
+    }
+    connect(decreaseInterval,&QPushButton::clicked,intervalSpin,[intervalSpin]{intervalSpin->stepDown();});
+    connect(increaseInterval,&QPushButton::clicked,intervalSpin,[intervalSpin]{intervalSpin->stepUp();});
+    intervalRow->addWidget(decreaseInterval);
+    intervalRow->addWidget(increaseInterval);
     manualLayout->addLayout(intervalRow);
 
     auto *buttonRow=new QHBoxLayout;
