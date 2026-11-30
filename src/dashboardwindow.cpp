@@ -376,7 +376,25 @@ void DashboardWindow::setupUi() {
         QPushButton#nav[active="true"] {background:#1d2d43;border:1px solid #32516d;color:#67baff;}
         QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit {background:#1a2433;border:1px solid #3b4d66;
         border-radius:4px;padding:5px 8px;min-height:19px;selection-background-color:#427ab3;}
-        QComboBox::drop-down {border:0;width:18px;}
+        QComboBox {color:#eef5ff;padding-right:24px;}
+        QComboBox::drop-down {border:0;width:20px;background:#223247;}
+        QComboBox QAbstractItemView {
+            background-color:#1b2636;color:#eef5ff;border:1px solid #536b89;
+            outline:0px;padding:3px;
+            selection-background-color:#347bbd;selection-color:#ffffff;
+        }
+        QComboBox QAbstractItemView::item {min-height:26px;padding:4px 8px;}
+        QComboBox QAbstractItemView::item:selected {
+            background:#347bbd;color:#ffffff;
+        }
+        QMessageBox {background-color:#1b2636;}
+        QMessageBox QLabel {background:transparent;color:#eef5ff;font-size:13px;}
+        QMessageBox QPushButton {
+            background:#273b53;color:#ffffff;border:1px solid #536b89;
+            min-width:70px;min-height:26px;padding:4px 10px;
+        }
+        QMessageBox QPushButton:hover {background:#347bbd;border-color:#79baff;}
+        QMessageBox QPushButton:pressed {background:#245f95;}
         QTableWidget {background:#121923;alternate-background-color:#151e2b;border:1px solid #2f3b4e;
         gridline-color:#2d3848;selection-background-color:#284563;}
         QHeaderView::section {background:#1c2533;color:#849bbb;border:0;border-bottom:1px solid #354255;
