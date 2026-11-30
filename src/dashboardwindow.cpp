@@ -791,7 +791,7 @@ QWidget *DashboardWindow::createCommands() {
             if(!remote){const QStringList tokens=commandTable_->item(r,5)->text().split(QRegularExpression(QStringLiteral("\\s+")),Qt::SkipEmptyParts);
                 for(const QString &token:tokens){bool ok=false;const uint v=token.toUInt(&ok,16);if(!ok||v>255){QMessageBox::warning(this,QStringLiteral("数据错误"),QStringLiteral("表格数据格式错误。"));return;}payload.append(char(v));}}
             if(!idOk||payload.size()>8){QMessageBox::warning(this,QStringLiteral("帧数据错误"),QStringLiteral("帧 ID 或数据长度无效。"));return;}
-            const QString summary=QStringLiteral("即将发送 CAN 帧：\\nID：%1\\n类型：%2\\n格式：%3\\n数据：%4\\n\\n请确认该报文符合设备厂家协议。")
+            const QString summary=QStringLiteral("即将发送 CAN 帧：\nID：%1\n类型：%2\n格式：%3\n数据：%4\n\n请确认该报文符合设备厂家协议。")
                 .arg(commandTable_->item(r,2)->text(),remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"),
                      extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧"),remote?QStringLiteral("无"):bytes(payload));
             if(QMessageBox::warning(this,QStringLiteral("确认发送"),summary,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
@@ -842,7 +842,7 @@ QWidget *DashboardWindow::createCommands() {
             if(hex.size()%2||hex.size()>16){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据必须为偶数位十六进制字符串，最多 8 字节。"));return;}
             for(int i=0;i<hex.size();i+=2){bool ok=false;const uint value=hex.mid(i,2).toUInt(&ok,16);if(!ok){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据只能包含 0～9、A～F。"));return;}payload.append(char(value));}
         }
-        const QString summary=QStringLiteral("即将发送：\\nID：0x%1\\n类型：%2\\n格式：%3\\n数据：%4\\n\\n请确认该帧符合设备协议。")
+        const QString summary=QStringLiteral("即将发送：\nID：0x%1\n类型：%2\n格式：%3\n数据：%4\n\n请确认该帧符合设备协议。")
             .arg(id,extended?8:3,16,QChar('0')).arg(remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"))
             .arg(extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧")).arg(remote?QStringLiteral("无"):bytes(payload));
         if(QMessageBox::warning(this,QStringLiteral("确认发送"),summary,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
