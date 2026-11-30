@@ -377,31 +377,6 @@ void DashboardWindow::setupUi() {
         QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit {background:#1a2433;border:1px solid #3b4d66;
         border-radius:4px;padding:5px 8px;min-height:19px;selection-background-color:#427ab3;}
         QComboBox::drop-down {border:0;width:18px;}
-        QSpinBox::up-button, QSpinBox::down-button,
-        QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
-            subcontrol-origin:border; subcontrol-position:right; width:19px;
-            background:#26384f; border-left:1px solid #435873;
-        }
-        QSpinBox::up-button, QDoubleSpinBox::up-button {
-            subcontrol-position:right top; border-top-right-radius:3px;
-        }
-        QSpinBox::down-button, QDoubleSpinBox::down-button {
-            subcontrol-position:right bottom; border-bottom-right-radius:3px;
-        }
-        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
-            width:0px; height:0px;
-            border-left:4px solid transparent; border-right:4px solid transparent;
-            border-bottom:5px solid #dce9fa;
-        }
-        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
-            width:0px; height:0px;
-            border-left:4px solid transparent; border-right:4px solid transparent;
-            border-top:5px solid #dce9fa;
-        }
-        QSpinBox::up-button:hover, QSpinBox::down-button:hover,
-        QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {background:#347bbd;}
-        QSpinBox::up-button:pressed, QSpinBox::down-button:pressed,
-        QDoubleSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed {background:#245f95;}
         QTableWidget {background:#121923;alternate-background-color:#151e2b;border:1px solid #2f3b4e;
         gridline-color:#2d3848;selection-background-color:#284563;}
         QHeaderView::section {background:#1c2533;color:#849bbb;border:0;border-bottom:1px solid #354255;
@@ -495,6 +470,9 @@ void DashboardWindow::setupUi() {
     stack_->addWidget(createRecording());
     stack_->addWidget(createCommands());
     stack_->addWidget(createSettings());
+    // Hide the arrow buttons on every spin box while retaining keyboard and mouse-wheel editing.
+    for (auto *spin : findChildren<QAbstractSpinBox *>())
+        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     mainLayout->addWidget(stack_,1);body->addWidget(mainArea,1);outer->addLayout(body,1);
     connect(connectButton_,&QPushButton::clicked,this,[this]{toggleCan();});
     connect(demoButton_,&QPushButton::clicked,this,[this]{demo_?stopDemo():startDemo();});
@@ -920,7 +898,7 @@ QWidget *DashboardWindow::createCommands() {
     intervalSpin->setValue(1000);
     intervalSpin->setSingleStep(100);
     intervalSpin->setSuffix(QStringLiteral(" ms"));
-    intervalSpin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
+    intervalSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     intervalRow->addWidget(intervalSpin,1);
     manualLayout->addLayout(intervalRow);
 
