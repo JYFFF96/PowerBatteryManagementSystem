@@ -20,6 +20,9 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QRegularExpressionValidator>
+#include <QKeyEvent>
+#include <QSpinBox>
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QPainter>
@@ -29,7 +32,6 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
-#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QTextStream>
@@ -72,6 +74,42 @@ QString classify(quint32 id) {
     return QStringLiteral("其他帧");
 }
 }
+// One CAN data byte. Text is always hexadecimal, and editing two digits
+// advances to the next cell; Backspace on an empty cell returns to the previous.
+class HexByteEdit : public QLineEdit {
+public:
+    explicit HexByteEdit(QWidget *parent=nullptr) : QLineEdit(parent) {
+        setMaxLength(2);
+        setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9A-Fa-f]{0,2}"),this));
+        setAlignment(Qt::AlignCenter);
+        setText(QStringLiteral("00"));
+        connect(this,&QLineEdit::textEdited,this,[this](const QString &text){
+            if(text.size()==2 && next_) {
+                next_->setFocus();
+                next_->selectAll();
+            }
+        });
+    }
+    void setNext(HexByteEdit *next) {next_=next;}
+    void setPrevious(HexByteEdit *previous) {previous_=previous;}
+protected:
+    void focusInEvent(QFocusEvent *event) override {
+        QLineEdit::focusInEvent(event);
+        selectAll();
+    }
+    void keyPressEvent(QKeyEvent *event) override {
+        if(event->key()==Qt::Key_Backspace && text().isEmpty() && previous_) {
+            previous_->setFocus();
+            previous_->selectAll();
+            return;
+        }
+        QLineEdit::keyPressEvent(event);
+    }
+private:
+    HexByteEdit *next_=nullptr;
+    HexByteEdit *previous_=nullptr;
+};
+
 // All chart widgets use the same QCustomPlot 2.1.1 implementation as mmWaveRadar.
 // The widget is owned and painted exclusively by the GUI thread.
 class GraphWidget : public QCustomPlot {
@@ -281,7 +319,7 @@ DashboardWindow::DashboardWindow(QWidget *parent) : QMainWindow(parent) {
     updateConnectionText();
     refreshUi();
 }
-DashboardWindow::~DashboardWindow(){ if(can_)can_->close(); }
+DashboardWindow::~DashboardWindow(){ stopManualCycle(); if(can_)can_->close(); }
 
 QWidget *DashboardWindow::panel(const QString &name,QWidget *content) {
     auto *w=new QFrame; w->setObjectName("panel");
@@ -810,45 +848,130 @@ QWidget *DashboardWindow::createCommands() {
     });
 
     auto *manual=new QWidget;
-    auto *manualForm=new QFormLayout(manual);
+    auto *manualLayout=vertical(manual,0);
+    auto *manualForm=new QFormLayout;
     auto *manualId=new QLineEdit(QStringLiteral("0x000"));
     auto *manualType=new QComboBox;
-    manualType->addItem(QStringLiteral("数据帧"),0);manualType->addItem(QStringLiteral("远程帧"),1);
+    manualType->addItem(QStringLiteral("数据帧"),0);
+    manualType->addItem(QStringLiteral("远程帧"),1);
     auto *manualFormat=new QComboBox;
-    manualFormat->addItem(QStringLiteral("标准帧"),0);manualFormat->addItem(QStringLiteral("扩展帧"),1);
-    auto *manualData=new QLineEdit(QStringLiteral("00 00 00 00 00 00 00 00"));
-    manualData->setPlaceholderText(QStringLiteral("十六进制数据，最多 8 字节"));
-    auto *manualSend=button(QStringLiteral("单次发送"),"primary");
+    manualFormat->addItem(QStringLiteral("标准帧"),0);
+    manualFormat->addItem(QStringLiteral("扩展帧"),1);
     manualForm->addRow(QStringLiteral("帧 ID"),manualId);
     manualForm->addRow(QStringLiteral("帧格式"),manualFormat);
     manualForm->addRow(QStringLiteral("帧类型"),manualType);
-    manualForm->addRow(QStringLiteral("Data[0..7]"),manualData);
-    manualForm->addRow(QString(),manualSend);
+    manualLayout->addLayout(manualForm);
+
+    manualLayout->addWidget(label(QStringLiteral("Data[0..7]（每格 00～FF，共 8 字节）"),"muted"));
+    auto *bytesRow=new QHBoxLayout;
+    bytesRow->setSpacing(6);
+    QVector<HexByteEdit*> byteEdits;
+    byteEdits.reserve(8);
+    for(int i=0;i<8;++i) {
+        auto *edit=new HexByteEdit(manual);
+        edit->setMinimumWidth(42);
+        edit->setToolTip(QStringLiteral("Byte %1").arg(i));
+        if(!byteEdits.isEmpty()) {
+            edit->setPrevious(byteEdits.last());
+            byteEdits.last()->setNext(edit);
+        }
+        bytesRow->addWidget(edit,1);
+        byteEdits.append(edit);
+    }
+    manualLayout->addLayout(bytesRow);
     connect(manualType,qOverload<int>(&QComboBox::currentIndexChanged),manual,
-            [manualData](int index){manualData->setEnabled(index==0);});
+            [byteEdits](int index){for(auto *edit:byteEdits)edit->setEnabled(index==0);});
+
+    auto *intervalRow=new QHBoxLayout;
+    intervalRow->addWidget(label(QStringLiteral("循环间隔"),"muted"));
+    auto *intervalSpin=new QSpinBox;
+    intervalSpin->setRange(20,60000);
+    intervalSpin->setValue(1000);
+    intervalSpin->setSuffix(QStringLiteral(" ms"));
+    intervalRow->addWidget(intervalSpin,1);
+    manualLayout->addLayout(intervalRow);
+
+    auto *buttonRow=new QHBoxLayout;
+    auto *manualSend=button(QStringLiteral("▶ 单次发送"));
+    manualStartButton_=button(QStringLiteral("⟳ 开始循环"),"primary");
+    manualStopButton_=button(QStringLiteral("■ 停止循环"),"danger");
+    manualSentLabel_=label(QStringLiteral("空闲 · 已发 0 帧"),"muted");
+    manualStartButton_->setEnabled(false);
+    manualStopButton_->setEnabled(false);
+    buttonRow->addWidget(manualSend,1);
+    buttonRow->addWidget(manualStartButton_,1);
+    buttonRow->addWidget(manualStopButton_,1);
+    buttonRow->addWidget(manualSentLabel_);
+    manualLayout->addLayout(buttonRow);
     l->addWidget(panel(QStringLiteral("CAN 手动帧构造器"),manual));
 
-    connect(manualSend,&QPushButton::clicked,this,[this,manualId,manualType,manualFormat,manualData]{
-        if(!can_||!can_->connected()){QMessageBox::warning(this,QStringLiteral("CAN 未连接"),QStringLiteral("请先连接 CAN 适配器。"));return;}
+    manualCycleTimer_=new QTimer(this);
+    manualCycleTimer_->setTimerType(Qt::PreciseTimer);
+    const auto buildFrame=[manualId,manualType,manualFormat,byteEdits](CanFrame *frame,QString *error)->bool {
         QString idText=manualId->text().trimmed();
         if(idText.startsWith(QStringLiteral("0x"),Qt::CaseInsensitive))idText.remove(0,2);
-        bool idOk=false;const quint32 id=idText.toUInt(&idOk,16);
+        bool ok=false;
+        const quint32 id=idText.toUInt(&ok,16);
         const bool extended=manualFormat->currentData().toInt()==1;
-        const bool remote=manualType->currentData().toInt()==1;
-        if(!idOk||id>(extended?0x1FFFFFFFu:0x7FFu)){QMessageBox::warning(this,QStringLiteral("帧 ID 无效"),QStringLiteral("请检查标准帧/扩展帧对应的 ID 范围。"));return;}
-        QByteArray payload;
-        if(!remote){
-            QString hex=manualData->text();hex.remove(QRegularExpression(QStringLiteral("[\\s,;:]+")));
-            if(hex.size()%2||hex.size()>16){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据必须为偶数位十六进制字符串，最多 8 字节。"));return;}
-            for(int i=0;i<hex.size();i+=2){bool ok=false;const uint value=hex.mid(i,2).toUInt(&ok,16);if(!ok){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据只能包含 0～9、A～F。"));return;}payload.append(char(value));}
+        if(!ok || id>(extended?0x1FFFFFFFu:0x7FFu)) {
+            if(error)*error=QStringLiteral("帧 ID 不合法，标准帧最大 0x7FF，扩展帧最大 0x1FFFFFFF。");
+            return false;
         }
-        const QString summary=QStringLiteral("即将发送：\nID：0x%1\n类型：%2\n格式：%3\n数据：%4\n\n请确认该帧符合设备协议。")
-            .arg(id,extended?8:3,16,QChar('0')).arg(remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"))
-            .arg(extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧")).arg(remote?QStringLiteral("无"):bytes(payload));
-        if(QMessageBox::warning(this,QStringLiteral("确认发送"),summary,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
-        CanFrame frame;frame.id=id;frame.extended=extended;frame.remote=remote;frame.data=payload;QString error;
-        if(!can_->send(frame,&error))QMessageBox::critical(this,QStringLiteral("发送失败"),error);
-        else statusBar()->showMessage(QStringLiteral("CAN 手动帧发送成功"),3000);
+        frame->id=id;
+        frame->extended=extended;
+        frame->remote=manualType->currentData().toInt()==1;
+        frame->data.clear();
+        if(!frame->remote) {
+            for(auto *edit:byteEdits) {
+                const QString value=edit->text().trimmed();
+                bool byteOk=false;
+                const uint byte=value.toUInt(&byteOk,16);
+                if(!byteOk || value.size()!=2 || byte>255) {
+                    if(error)*error=QStringLiteral("Data[0..7] 每格必须是两位 00～FF 的十六进制数据。");
+                    return false;
+                }
+                frame->data.append(char(byte));
+            }
+        }
+        return true;
+    };
+
+    // Both send modes use the same validation and ControlCAN transmit path.
+    // The actual CAN payload is rebuilt each tick, so edits apply next tick.
+    const auto sendNow=[this,buildFrame](bool popupOnError)->bool {
+        if(!can_ || !can_->connected()) {
+            if(popupOnError)QMessageBox::warning(this,QStringLiteral("CAN 未连接"),QStringLiteral("请先连接 CAN 适配器。"));
+            return false;
+        }
+        CanFrame frame;QString error;
+        if(!buildFrame(&frame,&error) || !can_->send(frame,&error)) {
+            if(popupOnError)QMessageBox::warning(this,QStringLiteral("CAN 发送失败"),error);
+            else statusBar()->showMessage(QStringLiteral("循环发送已停止：")+error,5000);
+            return false;
+        }
+        ++manualSentCount_;
+        if(manualSentLabel_)manualSentLabel_->setText(
+            QStringLiteral("%1 · 已发 %2 帧")
+                .arg(manualCycleTimer_&&manualCycleTimer_->isActive()?QStringLiteral("循环中"):QStringLiteral("空闲"))
+                .arg(manualSentCount_));
+        return true;
+    };
+    connect(manualSend,&QPushButton::clicked,this,[this,sendNow]{sendNow(true);});
+    connect(manualStartButton_,&QPushButton::clicked,this,[this,intervalSpin,buildFrame] {
+        if(!can_||!can_->connected()||manualCycleTimer_->isActive())return;
+        CanFrame validation;QString error;
+        if(!buildFrame(&validation,&error)) {
+            QMessageBox::warning(this,QStringLiteral("参数错误"),error);
+            return;
+        }
+        manualCycleTimer_->start(intervalSpin->value());
+        manualStartButton_->setEnabled(false);
+        manualStopButton_->setEnabled(true);
+        manualSentLabel_->setText(QStringLiteral("循环中 · 已发 %1 帧").arg(manualSentCount_));
+    });
+    connect(manualStopButton_,&QPushButton::clicked,this,[this]{stopManualCycle();});
+    connect(manualCycleTimer_,&QTimer::timeout,this,[this,sendNow] {
+        if(!sendNow(false))stopManualCycle();
     });
     return page(w);
 }
@@ -918,8 +1041,17 @@ QWidget *DashboardWindow::createSettings() {
     return page(w);
 }
 
+void DashboardWindow::stopManualCycle() {
+    if(manualCycleTimer_)manualCycleTimer_->stop();
+    if(manualStartButton_)manualStartButton_->setEnabled(can_&&can_->connected());
+    if(manualStopButton_)manualStopButton_->setEnabled(false);
+    if(manualSentLabel_)manualSentLabel_->setText(
+        QStringLiteral("空闲 · 已发 %1 帧").arg(manualSentCount_));
+}
+
 void DashboardWindow::toggleCan() {
     if(can_->connected()) {
+        stopManualCycle();
         can_->close();protocol_.reset();data_=BmsState{};lastReceiveMs_=-1;
         adapterBox_->setEnabled(true);channelBox_->setEnabled(true);
         deviceIndex_->setEnabled(true);baudBox_->setEnabled(true);
@@ -936,7 +1068,9 @@ void DashboardWindow::toggleCan() {
     protocol_.reset();data_=BmsState{};lastReceiveMs_=-1;displayDirty_=true;
     adapterBox_->setEnabled(false);channelBox_->setEnabled(false);
     deviceIndex_->setEnabled(false);baudBox_->setEnabled(false);
-    updateConnectionText();refreshUi();
+    updateConnectionText();
+    if(manualStartButton_)manualStartButton_->setEnabled(true);
+    refreshUi();
 }
 void DashboardWindow::startDemo() {
     if(can_->connected()) return;
