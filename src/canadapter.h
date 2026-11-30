@@ -11,6 +11,7 @@ public:
     ~CanAdapter() override;
     bool open(int deviceType, int deviceIndex, int channel, int baudKbps, QString *error);
     void close();
+    bool send(const CanFrame &frame, QString *error);
     bool connected() const { return opened_; }
 signals:
     void framesReceived(const QVector<CanFrame> &frames);
@@ -32,11 +33,13 @@ private:
     using InitFn = quint32 (__stdcall *)(quint32,quint32,quint32,InitConfig *);
     using StartFn = quint32 (__stdcall *)(quint32,quint32,quint32);
     using ReceiveFn = quint32 (__stdcall *)(quint32,quint32,quint32,CanObject *,quint32,int);
+    using TransmitFn = quint32 (__stdcall *)(quint32,quint32,quint32,CanObject *,quint32);
     OpenFn openFn_ = nullptr;
     CloseFn closeFn_ = nullptr;
     InitFn initFn_ = nullptr;
     StartFn startFn_ = nullptr;
     ReceiveFn receiveFn_ = nullptr;
+    TransmitFn transmitFn_ = nullptr;
 #endif
     QLibrary library_;
     std::atomic_bool stopped_{true};
