@@ -51,6 +51,7 @@ private:
     void exportFrames();
     void updateConnectionText();
     void updateFaults();
+    void stopManualCycle();
 
     BmsProtocol protocol_;
     BmsState data_;
@@ -115,4 +116,9 @@ private:
     QTableWidget *recordTable_ = nullptr;
     QTableWidget *faultTable_ = nullptr;
     QTableWidget *commandTable_ = nullptr;
+    QTimer *manualCycleTimer_ = nullptr;
+    QPushButton *manualStartButton_ = nullptr;
+    QPushButton *manualStopButton_ = nullptr;
+    QLabel *manualSentLabel_ = nullptr;
+    quint64 manualSentCount_ = 0;
 };
