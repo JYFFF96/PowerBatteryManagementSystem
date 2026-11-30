@@ -407,7 +407,11 @@ void DashboardWindow::setupUi() {
     auto *outer=new QVBoxLayout(root);outer->setSpacing(0);outer->setContentsMargins(0,0,0,0);
     auto *top=new QFrame;top->setObjectName("header");top->setFixedHeight(53);
     auto *hl=new QHBoxLayout(top);hl->setContentsMargins(15,4,15,4);hl->setSpacing(10);
-    hl->addWidget(label(QStringLiteral("● 动力电池及管理系统调试软件"),"appTitle"));
+    auto *appLogo=new QLabel;
+    appLogo->setFixedSize(28,28);
+    appLogo->setPixmap(QApplication::windowIcon().pixmap(28,28));
+    hl->addWidget(appLogo);
+    hl->addWidget(label(QStringLiteral("动力电池及管理系统调试软件"),"appTitle"));
     hl->addWidget(label(QStringLiteral("v1.0 · TKB BMS CAN 协议"),"muted"));
     hl->addStretch();
     hl->addWidget(label(QStringLiteral("适配器"),"muted"));
