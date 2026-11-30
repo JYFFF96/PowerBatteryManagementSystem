@@ -108,6 +108,9 @@ private:
     QSpinBox *recordLimit_ = nullptr;
     QDoubleSpinBox *highVoltage_ = nullptr;
     QDoubleSpinBox *lowVoltage_ = nullptr;
+    QDoubleSpinBox *deltaVoltage_ = nullptr;
+    QDoubleSpinBox *chargeOvercurrent_ = nullptr;
+    QDoubleSpinBox *dischargeOvercurrent_ = nullptr;
     QDoubleSpinBox *highTemperature_ = nullptr;
     QDoubleSpinBox *lowTemperature_ = nullptr;
     QTableWidget *cellTable_ = nullptr;
