@@ -10,6 +10,7 @@ struct CanFrame {
     quint32 id = 0;
     QByteArray data;
     bool extended = false;
+    bool remote = false;
 };
 Q_DECLARE_METATYPE(CanFrame)
 Q_DECLARE_METATYPE(QVector<CanFrame>)
