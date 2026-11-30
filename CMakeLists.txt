@@ -20,6 +20,11 @@ qt_add_executable(PowerBatteryManagementSystem
     thirdparty/qcustomplot/qcustomplot.cpp
 )
 
+if(WIN32)
+    enable_language(RC)
+    target_sources(PowerBatteryManagementSystem PRIVATE resources/app.rc)
+endif()
+
 target_link_libraries(PowerBatteryManagementSystem PRIVATE Qt6::Widgets Qt6::PrintSupport)
 target_include_directories(PowerBatteryManagementSystem PRIVATE thirdparty/qcustomplot)
 set_target_properties(PowerBatteryManagementSystem PROPERTIES

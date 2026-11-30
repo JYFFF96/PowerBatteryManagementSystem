@@ -1,0 +1,2 @@
+// Windows executable icon: relative to this .rc file under resources/.
+IDI_BMS_ICON ICON "../assets/BMS_logo.ico"

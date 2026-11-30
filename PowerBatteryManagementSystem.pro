@@ -22,6 +22,9 @@ HEADERS += \
 INCLUDEPATH += $PWD/src $PWD/thirdparty/qcustomplot
 
 win32 {
+    # Include Windows ICO in executable.
+    RC_FILE = $$PWD/resources/app.rc
+
     CONFIG(debug, debug|release) {
         DESTDIR = $$OUT_PWD/debug
     } else {
