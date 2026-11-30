@@ -988,66 +988,159 @@ QWidget *DashboardWindow::createCommands() {
 }
 
 QWidget *DashboardWindow::createSettings() {
-    auto *w=new QWidget;auto *l=vertical(w,14);
-    auto *cols=new QHBoxLayout;auto *left=new QVBoxLayout;auto *right=new QVBoxLayout;
-    auto *comm=new QWidget;auto *form=new QFormLayout(comm);
-    form->addRow(QStringLiteral("适配器"),label(QStringLiteral("周立功 USBCAN-II · ControlCAN.dll")));
-    form->addRow(QStringLiteral("帧格式"),label(QStringLiteral("CAN 2.0 扩展帧 · 8字节")));
-    form->addRow(QStringLiteral("CAN 波特率"),label(QStringLiteral("250 kbps (固定)")));
-    form->addRow(QStringLiteral("字节顺序"),label(QStringLiteral("Motorola / 大端")));
-    left->addWidget(panel(QStringLiteral("通讯参数"),comm));
+    auto *w=new QWidget;
+    auto *layout=vertical(w,14);
+    auto *cols=new QHBoxLayout;
+    cols->setSpacing(14);
+    auto *left=new QVBoxLayout;
+    auto *right=new QVBoxLayout;
+    left->setSpacing(14);right->setSpacing(14);
 
-    auto *threshold=new QWidget;auto *tf=new QFormLayout(threshold);
-    highVoltage_=new QDoubleSpinBox;highVoltage_->setRange(0,6000);highVoltage_->setDecimals(0);
-    lowVoltage_=new QDoubleSpinBox;lowVoltage_->setRange(0,6000);lowVoltage_->setDecimals(0);
-    highTemperature_=new QDoubleSpinBox;highTemperature_->setRange(-50,200);highTemperature_->setDecimals(0);
-    lowTemperature_=new QDoubleSpinBox;lowTemperature_->setRange(-50,200);lowTemperature_->setDecimals(0);
-    highVoltage_->setValue(3650);lowVoltage_->setValue(2750);
-    highTemperature_->setValue(55);lowTemperature_->setValue(-30);
-    tf->addRow(QStringLiteral("单体高压告警(mV)"),highVoltage_);
-    tf->addRow(QStringLiteral("单体低压告警(mV)"),lowVoltage_);
-    tf->addRow(QStringLiteral("高温告警(°C)"),highTemperature_);
-    tf->addRow(QStringLiteral("低温告警(°C)"),lowTemperature_);
-    left->addWidget(panel(QStringLiteral("本地提示阈值（非 BMS 保护参数）"),threshold));
-
-    auto *battery=new QWidget;auto *bf=new QFormLayout(battery);
-    cellCount_=new QSpinBox;cellCount_->setRange(24,24);cellCount_->setValue(24);cellCount_->setEnabled(false);
-    tempCount_=new QSpinBox;tempCount_->setRange(24,24);tempCount_->setValue(24);tempCount_->setEnabled(false);
-    bf->addRow(QStringLiteral("模拟单体数量"),cellCount_);
-    bf->addRow(QStringLiteral("模拟温感数量"),tempCount_);
-    right->addWidget(panel(QStringLiteral("电池参数（仅模拟模式）"),battery));
-    auto *sampling=new QWidget;auto *sf=new QFormLayout(sampling);
-    sf->addRow(QStringLiteral("状态帧周期"),label(QStringLiteral("400 ms（协议定义）")));
-    sf->addRow(QStringLiteral("单体电压帧周期"),label(QStringLiteral("500 ms（协议定义）")));
-    sf->addRow(QStringLiteral("温度帧周期"),label(QStringLiteral("600 ms（协议定义）")));
-    recordLimit_=new QSpinBox;recordLimit_->setRange(100,100000);recordLimit_->setSingleStep(500);
-    recordLimit_->setValue(5000);
-    sf->addRow(QStringLiteral("录制缓冲帧数"),recordLimit_);
-    right->addWidget(panel(QStringLiteral("采集周期与缓冲"),sampling));
-    auto *actions=new QHBoxLayout;auto *restore=button(QStringLiteral("恢复默认"));auto *save=button(QStringLiteral("保存配置"),"primary");
-    actions->addStretch();actions->addWidget(restore);actions->addWidget(save);right->addLayout(actions);
-    cols->addLayout(left,1);cols->addLayout(right,1);l->addLayout(cols);l->addStretch();
-
-    auto load=[this](bool defaults){
-        QSettings s("PowerBatteryManagementSystem","Dashboard");
-        highVoltage_->setValue(defaults?3650:s.value("highVoltage",3650).toDouble());
-        lowVoltage_->setValue(defaults?2750:s.value("lowVoltage",2750).toDouble());
-        highTemperature_->setValue(defaults?55:s.value("highTemperature",55).toDouble());
-        lowTemperature_->setValue(defaults?-30:s.value("lowTemperature",-30).toDouble());
-        cellCount_->setValue(defaults?24:s.value("cells",24).toInt());
-        tempCount_->setValue(defaults?24:s.value("temps",24).toInt());
-        recordLimit_->setValue(defaults?5000:s.value("recordLimit",5000).toInt());
-        maxFrames_=recordLimit_->value();
+    // Show the actual top-bar communication selection. These values are
+    // read-only here: the toolbar remains the single place to configure CAN.
+    auto *comm=new QWidget;
+    auto *commForm=new QFormLayout(comm);
+    commForm->setSpacing(10);
+    auto commField=[commForm](const QString &title) {
+        auto *edit=new QLineEdit;
+        edit->setReadOnly(true);
+        edit->setFocusPolicy(Qt::NoFocus);
+        edit->setMinimumWidth(220);
+        commForm->addRow(title,edit);
+        return edit;
     };
+    auto *commAdapter=commField(QStringLiteral("适配器"));
+    auto *commDevice=commField(QStringLiteral("设备编号"));
+    auto *commChannel=commField(QStringLiteral("CAN 通道"));
+    auto *commBaud=commField(QStringLiteral("波特率"));
+    auto updateComm=[this,commAdapter,commDevice,commChannel,commBaud] {
+        commAdapter->setText(adapterBox_->currentText());
+        commDevice->setText(deviceIndex_->currentText());
+        commChannel->setText(channelBox_->currentText());
+        commBaud->setText(baudBox_->currentText());
+    };
+    connect(adapterBox_,qOverload<int>(&QComboBox::currentIndexChanged),comm,updateComm);
+    connect(deviceIndex_,qOverload<int>(&QComboBox::currentIndexChanged),comm,updateComm);
+    connect(channelBox_,qOverload<int>(&QComboBox::currentIndexChanged),comm,updateComm);
+    connect(baudBox_,qOverload<int>(&QComboBox::currentIndexChanged),comm,updateComm);
+    updateComm();
+    left->addWidget(panel(QStringLiteral("通讯参数（与顶部 CAN 工具栏同步）"),comm));
+
+    // These are local visual alarm thresholds, NOT BMS protection commands.
+    auto *threshold=new QWidget;
+    auto *tf=new QFormLayout(threshold);
+    tf->setSpacing(10);
+    auto thresholdField=[tf](const QString &title,double low,double high,double value,const QString &unit) {
+        auto *spin=new QDoubleSpinBox;
+        spin->setDecimals(0);
+        spin->setRange(low,high);
+        spin->setSingleStep(1);
+        spin->setValue(value);
+        spin->setSuffix(QStringLiteral(" ")+unit);
+        tf->addRow(title,spin);
+        return spin;
+    };
+    highVoltage_=thresholdField(QStringLiteral("单体过压"),0,6000,3650,QStringLiteral("mV"));
+    lowVoltage_=thresholdField(QStringLiteral("单体欠压"),0,6000,2750,QStringLiteral("mV"));
+    deltaVoltage_=thresholdField(QStringLiteral("压差告警"),0,6000,120,QStringLiteral("mV"));
+    highTemperature_=thresholdField(QStringLiteral("高温告警"),-50,200,55,QStringLiteral("°C"));
+    lowTemperature_=thresholdField(QStringLiteral("低温告警"),-50,200,-30,QStringLiteral("°C"));
+    chargeOvercurrent_=thresholdField(QStringLiteral("充电过流"),0,5000,300,QStringLiteral("A"));
+    dischargeOvercurrent_=thresholdField(QStringLiteral("放电过流"),0,5000,500,QStringLiteral("A"));
+    left->addWidget(panel(QStringLiteral("告警阈值（磷酸铁锂 LFP · 仅本地提示）"),threshold));
+
+    // Fixed display values matching this battery configuration. The 4 probes
+    // belong to the reference setup; the CAN protocol may report other counts.
+    auto *battery=new QWidget;
+    auto *bf=new QFormLayout(battery);
+    bf->setSpacing(10);
+    auto batteryField=[bf](const QString &title,const QString &value) {
+        auto *edit=new QLineEdit(value);
+        edit->setReadOnly(true);
+        edit->setFocusPolicy(Qt::NoFocus);
+        edit->setMinimumWidth(220);
+        bf->addRow(title,edit);
+    };
+    batteryField(QStringLiteral("单体数量"),QStringLiteral("24"));
+    batteryField(QStringLiteral("温度路数"),QStringLiteral("4"));
+    batteryField(QStringLiteral("总电压额定"),QStringLiteral("76.8 V"));
+    batteryField(QStringLiteral("单体内阻"),QStringLiteral("2.0 mΩ"));
+    batteryField(QStringLiteral("额定容量"),QStringLiteral("50 Ah"));
+    // Simulation uses the reference battery specification as well.
+    cellCount_=new QSpinBox(w);cellCount_->setRange(24,24);cellCount_->setValue(24);cellCount_->hide();
+    tempCount_=new QSpinBox(w);tempCount_->setRange(4,4);tempCount_->setValue(4);tempCount_->hide();
+    right->addWidget(panel(QStringLiteral("电池参数（磷酸铁锂 LiFePO4 · 固定）"),battery));
+
+    auto *sampling=new QWidget;
+    auto *sf=new QFormLayout(sampling);
+    sf->setSpacing(10);
+    sf->addRow(QStringLiteral("FID 0x01～0x05"),label(QStringLiteral("400 ms（协议参考）")));
+    sf->addRow(QStringLiteral("FID 0x10～0x3F"),label(QStringLiteral("500 ms（协议参考）")));
+    sf->addRow(QStringLiteral("FID 0x46～0x4D"),label(QStringLiteral("600 ms（协议参考）")));
+    sf->addRow(QStringLiteral("波形采样"),label(QStringLiteral("500 ms（软件）")));
+    recordLimit_=new QSpinBox;
+    recordLimit_->setRange(100,100000);
+    recordLimit_->setSingleStep(500);
+    recordLimit_->setValue(5000);
+    sf->addRow(QStringLiteral("数据记录缓冲（帧）"),recordLimit_);
+    right->addWidget(panel(QStringLiteral("采集周期与缓冲"),sampling));
+
+    auto *actions=new QHBoxLayout;
+    auto *restore=button(QStringLiteral("恢复默认"));
+    auto *save=button(QStringLiteral("保存配置"),"primary");
+    actions->addStretch();actions->addWidget(restore);actions->addWidget(save);
+    right->addLayout(actions);
+    cols->addLayout(left,1);cols->addLayout(right,1);
+    layout->addLayout(cols);layout->addStretch();
+
+    const auto load=[this](bool defaults) {
+        QSettings settings("PowerBatteryManagementSystem","Dashboard");
+        auto val=[&](const char *key,double fallback) {
+            return defaults?fallback:settings.value(QLatin1String(key),fallback).toDouble();
+        };
+        highVoltage_->setValue(val("highVoltage",3650));
+        lowVoltage_->setValue(val("lowVoltage",2750));
+        deltaVoltage_->setValue(val("deltaVoltage",120));
+        highTemperature_->setValue(val("highTemperature",55));
+        lowTemperature_->setValue(val("lowTemperature",-30));
+        chargeOvercurrent_->setValue(val("chargeOvercurrent",300));
+        dischargeOvercurrent_->setValue(val("dischargeOvercurrent",500));
+        cellCount_->setValue(24);tempCount_->setValue(4);
+        recordLimit_->setValue(int(val("recordLimit",5000)));
+        maxFrames_=recordLimit_->value();
+        displayDirty_=true;
+        refreshUi();
+    };
+    // Refresh alarms immediately when edited, including when CAN is idle.
+    for(auto *spin:{highVoltage_,lowVoltage_,deltaVoltage_,highTemperature_,
+                    lowTemperature_,chargeOvercurrent_,dischargeOvercurrent_}) {
+        connect(spin,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this](double) {
+            displayDirty_=true;
+            refreshUi();
+        });
+    }
     load(false);
     connect(restore,&QPushButton::clicked,this,[load]{load(true);});
-    connect(save,&QPushButton::clicked,this,[this]{
-        QSettings s("PowerBatteryManagementSystem","Dashboard");
-        s.setValue("highVoltage",highVoltage_->value());s.setValue("lowVoltage",lowVoltage_->value());
-        s.setValue("highTemperature",highTemperature_->value());s.setValue("lowTemperature",lowTemperature_->value());
-        s.setValue("cells",cellCount_->value());s.setValue("temps",tempCount_->value());
-        s.setValue("recordLimit",recordLimit_->value());maxFrames_=recordLimit_->value();
-        QMessageBox::information(this,QStringLiteral("保存成功"),QStringLiteral("本地参数已保存。设置不下发至 BMS。"));
+    connect(save,&QPushButton::clicked,this,[this] {
+        if(highVoltage_->value()<=lowVoltage_->value()
+           ||highTemperature_->value()<=lowTemperature_->value()) {
+            QMessageBox::warning(this,QStringLiteral("阈值设置不合理"),
+                QStringLiteral("过压阈值必须大于欠压阈值，高温阈值必须大于低温阈值。"));
+            return;
+        }
+        QSettings settings("PowerBatteryManagementSystem","Dashboard");
+        settings.setValue("highVoltage",highVoltage_->value());
+        settings.setValue("lowVoltage",lowVoltage_->value());
+        settings.setValue("deltaVoltage",deltaVoltage_->value());
+        settings.setValue("highTemperature",highTemperature_->value());
+        settings.setValue("lowTemperature",lowTemperature_->value());
+        settings.setValue("chargeOvercurrent",chargeOvercurrent_->value());
+        settings.setValue("dischargeOvercurrent",dischargeOvercurrent_->value());
+        settings.setValue("recordLimit",recordLimit_->value());
+        settings.remove("cells");settings.remove("temps"); // no longer configurable
+        maxFrames_=recordLimit_->value();
+        QMessageBox::information(this,QStringLiteral("保存成功"),
+            QStringLiteral("本地告警阈值与缓冲设置已保存，不向 BMS 下发保护参数。"));
     });
     return page(w);
 }
@@ -1364,11 +1457,16 @@ void DashboardWindow::refreshUi() {
     const QString direction=data_.chargeState==1?QStringLiteral("充电中"):
         data_.chargeState==2?QStringLiteral("放电中"):
         data_.chargeState==0?QStringLiteral("空闲"):QStringLiteral("状态未知");
+    const bool currentAlarm=data_.hasStatus &&
+        ((data_.chargeState==1 && data_.currentRawAmps>chargeOvercurrent_->value()) ||
+         (data_.chargeState==2 && data_.currentRawAmps>dischargeOvercurrent_->value()));
     overviewNotes_[1]->setText(data_.hasStatus
         ?direction+QStringLiteral(" · %1 A").arg(n(data_.currentRawAmps,2))
+           +(currentAlarm?QStringLiteral(" · 本地过流告警"):QString())
         :QStringLiteral("等待电流/状态报文"));
     overviewNotes_[1]->setStyleSheet(QStringLiteral("color:%1;font-size:11px;")
-        .arg(data_.chargeState==1?"#53c98c":data_.chargeState==2?"#f5be43":"#7a91ad"));
+        .arg(currentAlarm?"#ed645d":data_.chargeState==1?"#53c98c":
+             data_.chargeState==2?"#f5be43":"#7a91ad"));
 
     overviewValues_[2]->setText(data_.hasStatus?n(data_.soc,2):QStringLiteral("--"));
     // Neither estimated range nor vehicle energy consumption is in this protocol.
@@ -1408,12 +1506,18 @@ void DashboardWindow::refreshUi() {
     overviewValues_[5]->setText(data_.hasCellExtremes
         ?n((data_.maxCellVoltage-data_.minCellVoltage)*1000,2)
         :QStringLiteral("--"));
+    const double deltaMv=data_.hasCellExtremes
+        ?(data_.maxCellVoltage-data_.minCellVoltage)*1000.0:0.0;
+    const bool deltaAlarm=data_.hasCellExtremes && deltaMv>deltaVoltage_->value();
+    const QString deltaThreshold=QString::number(deltaVoltage_->value(),'f',0);
     overviewNotes_[5]->setText(data_.hasCellExtremes
         ?QStringLiteral("%1 V (最高) - %2 V (最低) · 阈值 %3mV")
             .arg(n(data_.maxCellVoltage,2)).arg(n(data_.minCellVoltage,2))
-            .arg(QStringLiteral("50"))
-        :QStringLiteral("最高 -- / 最低 -- · 阈值 50mV"));
-    overviewNotes_[5]->setStyleSheet("color:#b977ff;font-size:11px;");
+            .arg(deltaThreshold)
+          +(deltaAlarm?QStringLiteral(" · 本地压差告警"):QString())
+        :QStringLiteral("最高 -- / 最低 -- · 阈值 %1mV").arg(deltaThreshold));
+    overviewNotes_[5]->setStyleSheet(
+        deltaAlarm?"color:#ed645d;font-size:11px;":"color:#b977ff;font-size:11px;");
     const bool cellExt=data_.hasCellExtremes;
     const QStringList cv={cellExt?n(data_.maxCellVoltage,3)+QStringLiteral(" V"):QStringLiteral("--"),
         cellExt?n(data_.minCellVoltage,3)+QStringLiteral(" V"):QStringLiteral("--"),
