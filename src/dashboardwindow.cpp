@@ -895,25 +895,18 @@ QWidget *DashboardWindow::createCommands() {
     intervalSpin->setValue(1000);
     intervalSpin->setSingleStep(100);
     intervalSpin->setSuffix(QStringLiteral(" ms"));
-    intervalSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    intervalSpin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
+    intervalSpin->setStyleSheet(QStringLiteral(
+        "QSpinBox { background:#1a2433; color:#eaf2ff; border:1px solid #536b89;"
+        " border-radius:4px; padding:5px 26px 5px 8px; min-height:22px; }"
+        "QSpinBox::up-button, QSpinBox::down-button { subcontrol-origin:border;"
+        " subcontrol-position:right; width:20px; background:#2a3d56;"
+        " border-left:1px solid #536b89; }"
+        "QSpinBox::up-button { subcontrol-position:right top; border-top-right-radius:3px; }"
+        "QSpinBox::down-button { subcontrol-position:right bottom; border-bottom-right-radius:3px; }"
+        "QSpinBox::up-button:hover, QSpinBox::down-button:hover { background:#347bbd; }"
+        "QSpinBox::up-button:pressed, QSpinBox::down-button:pressed { background:#245f95; }"));
     intervalRow->addWidget(intervalSpin,1);
-    // Standard QSpinBox native arrows are almost invisible with the dark theme.
-    // Separate +/- controls provide larger, clearly labeled targets.
-    auto *decreaseInterval=button(QStringLiteral("−"));
-    auto *increaseInterval=button(QStringLiteral("+"));
-    for(auto *control:{decreaseInterval,increaseInterval}) {
-        control->setFixedSize(34,32);
-        control->setStyleSheet(QStringLiteral(
-            "QPushButton { background:#273b53; color:#ffffff; border:1px solid #6685a8;"
-            " border-radius:4px; font-size:18px; font-weight:700; padding:0px; }"
-            "QPushButton:hover { background:#347bbd; border-color:#86c8ff; }"
-            "QPushButton:pressed { background:#245f95; }"
-            "QPushButton:disabled { color:#748399; background:#1b2736; }"));
-    }
-    connect(decreaseInterval,&QPushButton::clicked,intervalSpin,[intervalSpin]{intervalSpin->stepDown();});
-    connect(increaseInterval,&QPushButton::clicked,intervalSpin,[intervalSpin]{intervalSpin->stepUp();});
-    intervalRow->addWidget(decreaseInterval);
-    intervalRow->addWidget(increaseInterval);
     manualLayout->addLayout(intervalRow);
 
     auto *buttonRow=new QHBoxLayout;
