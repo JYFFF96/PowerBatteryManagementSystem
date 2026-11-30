@@ -4,6 +4,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QMenu>
+#include <QRegularExpression>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
@@ -17,6 +21,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QStatusBar>
 #include <QPainter>
 #include <QStyle>
 #include <QStringConverter>
@@ -721,20 +726,89 @@ QWidget *DashboardWindow::createRecording() {
 
 QWidget *DashboardWindow::createCommands() {
     auto *w=new QWidget;auto *l=vertical(w,14);
-    l->addWidget(label(QStringLiteral("CAN 下发 · TKB 精简版仅提供 BMS→ECU 上报定义"),"sectionTitle"));
-    auto *hint=new QLabel(QStringLiteral("当前协议没有给出有效的下发指令、控制条件与安全联锁。为避免误操作，正式 CAN 发送功能保持禁用。可在此查看接收帧结构和协议能力，取得厂家完整指令表后再实现。"));
+    auto *hint=label(QStringLiteral("常用命令预设    右键表格可添加自定义 CAN 帧；发送前请确认帧 ID、帧格式及数据符合设备协议。"));
     hint->setWordWrap(true);l->addWidget(hint);
-    commandTable_=table({QStringLiteral("方向"),QStringLiteral("CAN ID / 范围"),QStringLiteral("说明"),QStringLiteral("状态")});
-    const QVector<QStringList> rows={
-        {QStringLiteral("BMS→ECU"),QStringLiteral("0x02018100 ～ 0x02058100"),QStringLiteral("状态 / 电压极值 / 温度极值 / 故障"),QStringLiteral("只读")},
-        {QStringLiteral("BMS→ECU"),QStringLiteral("0x02108100 ～ 0x023F8100"),QStringLiteral("单体电压 1～192"),QStringLiteral("只读")},
-        {QStringLiteral("BMS→ECU"),QStringLiteral("0x02468100 ～ 0x024D8100"),QStringLiteral("温度 1～64（范围待确认）"),QStringLiteral("只读")},
-        {QStringLiteral("ECU→BMS"),QStringLiteral("未定义"),QStringLiteral("复位 / 查询 / 参数设置 / 指令下发"),QStringLiteral("禁用·待协议")}
+    commandTable_=table({QStringLiteral("序号"),QStringLiteral("命令名称"),QStringLiteral("帧 ID"),
+                         QStringLiteral("帧类型"),QStringLiteral("帧格式"),QStringLiteral("数据"),QStringLiteral("操作")});
+    commandTable_->setContextMenuPolicy(Qt::CustomContextMenu);
+    commandTable_->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
+    commandTable_->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);
+    commandTable_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::ResizeToContents);
+    commandTable_->horizontalHeader()->setSectionResizeMode(3,QHeaderView::ResizeToContents);
+    commandTable_->horizontalHeader()->setSectionResizeMode(4,QHeaderView::ResizeToContents);
+    commandTable_->horizontalHeader()->setSectionResizeMode(5,QHeaderView::Stretch);
+    commandTable_->horizontalHeader()->setSectionResizeMode(6,QHeaderView::ResizeToContents);
+    commandTable_->setMinimumHeight(230);l->addWidget(commandTable_,1);
+
+    auto addCommand=[this](const QString &presetName=QString()) {
+        QDialog dlg(this);dlg.setWindowTitle(QStringLiteral("添加 CAN 命令"));dlg.setMinimumWidth(440);
+        auto *form=new QFormLayout(&dlg);
+        auto *nameEdit=new QLineEdit(presetName);
+        auto *idEdit=new QLineEdit(QStringLiteral("0x000"));
+        auto *frameType=new QComboBox;frameType->addItem(QStringLiteral("数据帧"),0);frameType->addItem(QStringLiteral("远程帧"),1);
+        auto *frameFormat=new QComboBox;frameFormat->addItem(QStringLiteral("标准帧"),0);frameFormat->addItem(QStringLiteral("扩展帧"),1);
+        auto *dataEdit=new QLineEdit(QStringLiteral("00"));dataEdit->setPlaceholderText(QStringLiteral("例如：01 02 03 04；最多 8 字节"));
+        form->addRow(QStringLiteral("命令名称"),nameEdit);form->addRow(QStringLiteral("帧 ID"),idEdit);
+        form->addRow(QStringLiteral("帧类型"),frameType);form->addRow(QStringLiteral("帧格式"),frameFormat);
+        form->addRow(QStringLiteral("数据"),dataEdit);
+        QObject::connect(frameType,qOverload<int>(&QComboBox::currentIndexChanged),&dlg,[dataEdit](int index){dataEdit->setEnabled(index==0);});
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        form->addRow(buttons);QObject::connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+        QObject::connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+        if(dlg.exec()!=QDialog::Accepted)return;
+        const QString commandName=nameEdit->text().trimmed();QString idText=idEdit->text().trimmed();
+        if(commandName.isEmpty()||idText.isEmpty()){QMessageBox::warning(this,QStringLiteral("参数错误"),QStringLiteral("命令名称和帧 ID 不能为空。"));return;}
+        if(idText.startsWith(QStringLiteral("0x"),Qt::CaseInsensitive))idText.remove(0,2);
+        bool idOk=false;const quint32 id=idText.toUInt(&idOk,16);
+        const bool extended=frameFormat->currentData().toInt()==1,remote=frameType->currentData().toInt()==1;
+        const quint32 maxId=extended?0x1FFFFFFFu:0x7FFu;
+        if(!idOk||id>maxId){QMessageBox::warning(this,QStringLiteral("帧 ID 无效"),extended?QStringLiteral("扩展帧 ID 范围为 0x00000000～0x1FFFFFFF。"):QStringLiteral("标准帧 ID 范围为 0x000～0x7FF。"));return;}
+        QByteArray payload;
+        if(!remote){
+            QString hex=dataEdit->text();hex.remove(QRegularExpression(QStringLiteral("[\\s,;:]+")));
+            if(hex.size()%2!=0||hex.size()>16){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据必须是偶数位十六进制字符串，最多 8 字节。"));return;}
+            for(int i=0;i<hex.size();i+=2){bool ok=false;const uint value=hex.mid(i,2).toUInt(&ok,16);if(!ok){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据只能包含十六进制字符 0～9、A～F。"));return;}payload.append(char(value));}
+        }
+        const int row=commandTable_->rowCount();commandTable_->insertRow(row);
+        auto setCell=[this,row](int col,const QString &value){auto *item=new QTableWidgetItem(value);item->setTextAlignment(col==0?Qt::AlignCenter:Qt::AlignVCenter|Qt::AlignLeft);commandTable_->setItem(row,col,item);};
+        setCell(0,QString::number(row+1));setCell(1,commandName);
+        setCell(2,QStringLiteral("0x%1").arg(id,extended?8:3,16,QChar('0')).toUpper().replace("0X","0x"));
+        setCell(3,remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"));
+        setCell(4,extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧"));
+        setCell(5,remote?QStringLiteral("—"):bytes(payload));
+        auto *sendBtn=button(QStringLiteral("发送"),"primary");auto *deleteBtn=button(QStringLiteral("删除"));
+        auto *actions=new QWidget;auto *actionLayout=new QHBoxLayout(actions);
+        actionLayout->setContentsMargins(3,2,3,2);actionLayout->setSpacing(5);
+        actionLayout->addWidget(sendBtn);actionLayout->addWidget(deleteBtn);commandTable_->setCellWidget(row,6,actions);
+        connect(sendBtn,&QPushButton::clicked,this,[this,sendBtn]{
+            const int r=commandTable_->indexAt(sendBtn->mapTo(commandTable_->viewport(),QPoint(0,0))).row();if(r<0)return;
+            if(!can_||!can_->connected()){QMessageBox::warning(this,QStringLiteral("CAN 未连接"),QStringLiteral("请先连接 CAN 适配器。"));return;}
+            QString idText=commandTable_->item(r,2)->text();idText.remove(QStringLiteral("0x"),Qt::CaseInsensitive);
+            bool idOk=false;const quint32 id=idText.toUInt(&idOk,16);
+            const bool extended=commandTable_->item(r,4)->text()==QStringLiteral("扩展帧");
+            const bool remote=commandTable_->item(r,3)->text()==QStringLiteral("远程帧");
+            QByteArray payload;
+            if(!remote){const QStringList tokens=commandTable_->item(r,5)->text().split(QRegularExpression(QStringLiteral("\\s+")),Qt::SkipEmptyParts);
+                for(const QString &token:tokens){bool ok=false;const uint v=token.toUInt(&ok,16);if(!ok||v>255){QMessageBox::warning(this,QStringLiteral("数据错误"),QStringLiteral("表格数据格式错误。"));return;}payload.append(char(v));}}
+            if(!idOk||payload.size()>8){QMessageBox::warning(this,QStringLiteral("帧数据错误"),QStringLiteral("帧 ID 或数据长度无效。"));return;}
+            const QString summary=QStringLiteral("即将发送 CAN 帧：\\nID：%1\\n类型：%2\\n格式：%3\\n数据：%4\\n\\n请确认该报文符合设备厂家协议。")
+                .arg(commandTable_->item(r,2)->text(),remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"),
+                     extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧"),remote?QStringLiteral("无"):bytes(payload));
+            if(QMessageBox::warning(this,QStringLiteral("确认发送"),summary,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+            CanFrame frame;frame.id=id;frame.extended=extended;frame.remote=remote;frame.data=payload;QString error;
+            if(!can_->send(frame,&error))QMessageBox::critical(this,QStringLiteral("发送失败"),error);
+            else statusBar()->showMessage(QStringLiteral("CAN 帧发送成功：%1").arg(commandTable_->item(r,2)->text()),3000);
+        });
+        connect(deleteBtn,&QPushButton::clicked,this,[this,deleteBtn]{
+            const int r=commandTable_->indexAt(deleteBtn->mapTo(commandTable_->viewport(),QPoint(0,0))).row();if(r<0)return;
+            commandTable_->removeRow(r);for(int i=0;i<commandTable_->rowCount();++i)commandTable_->item(i,0)->setText(QString::number(i+1));
+        });
     };
-    commandTable_->setRowCount(rows.size());
-    for(int r=0;r<rows.size();++r)for(int c=0;c<rows[r].size();++c)
-        commandTable_->setItem(r,c,new QTableWidgetItem(rows[r][c]));
-    l->addWidget(commandTable_,1);return page(w);
+    connect(commandTable_,&QTableWidget::customContextMenuRequested,this,[this,addCommand](const QPoint &pos){
+        QMenu menu(this);QAction *add=menu.addAction(QStringLiteral("添加新命令"));
+        if(menu.exec(commandTable_->viewport()->mapToGlobal(pos))==add)addCommand();
+    });
+    return page(w);
 }
 
 QWidget *DashboardWindow::createSettings() {
