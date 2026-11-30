@@ -808,6 +808,48 @@ QWidget *DashboardWindow::createCommands() {
         QMenu menu(this);QAction *add=menu.addAction(QStringLiteral("添加新命令"));
         if(menu.exec(commandTable_->viewport()->mapToGlobal(pos))==add)addCommand();
     });
+
+    auto *manual=new QWidget;
+    auto *manualForm=new QFormLayout(manual);
+    auto *manualId=new QLineEdit(QStringLiteral("0x000"));
+    auto *manualType=new QComboBox;
+    manualType->addItem(QStringLiteral("数据帧"),0);manualType->addItem(QStringLiteral("远程帧"),1);
+    auto *manualFormat=new QComboBox;
+    manualFormat->addItem(QStringLiteral("标准帧"),0);manualFormat->addItem(QStringLiteral("扩展帧"),1);
+    auto *manualData=new QLineEdit(QStringLiteral("00 00 00 00 00 00 00 00"));
+    manualData->setPlaceholderText(QStringLiteral("十六进制数据，最多 8 字节"));
+    auto *manualSend=button(QStringLiteral("单次发送"),"primary");
+    manualForm->addRow(QStringLiteral("帧 ID"),manualId);
+    manualForm->addRow(QStringLiteral("帧类型"),manualType);
+    manualForm->addRow(QStringLiteral("帧格式"),manualFormat);
+    manualForm->addRow(QStringLiteral("Data[0..7]"),manualData);
+    manualForm->addRow(QString(),manualSend);
+    connect(manualType,qOverload<int>(&QComboBox::currentIndexChanged),manual,
+            [manualData](int index){manualData->setEnabled(index==0);});
+    l->addWidget(panel(QStringLiteral("CAN 手动帧构造器"),manual));
+
+    connect(manualSend,&QPushButton::clicked,this,[this,manualId,manualType,manualFormat,manualData]{
+        if(!can_||!can_->connected()){QMessageBox::warning(this,QStringLiteral("CAN 未连接"),QStringLiteral("请先连接 CAN 适配器。"));return;}
+        QString idText=manualId->text().trimmed();
+        if(idText.startsWith(QStringLiteral("0x"),Qt::CaseInsensitive))idText.remove(0,2);
+        bool idOk=false;const quint32 id=idText.toUInt(&idOk,16);
+        const bool extended=manualFormat->currentData().toInt()==1;
+        const bool remote=manualType->currentData().toInt()==1;
+        if(!idOk||id>(extended?0x1FFFFFFFu:0x7FFu)){QMessageBox::warning(this,QStringLiteral("帧 ID 无效"),QStringLiteral("请检查标准帧/扩展帧对应的 ID 范围。"));return;}
+        QByteArray payload;
+        if(!remote){
+            QString hex=manualData->text();hex.remove(QRegularExpression(QStringLiteral("[\\s,;:]+")));
+            if(hex.size()%2||hex.size()>16){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据必须为偶数位十六进制字符串，最多 8 字节。"));return;}
+            for(int i=0;i<hex.size();i+=2){bool ok=false;const uint value=hex.mid(i,2).toUInt(&ok,16);if(!ok){QMessageBox::warning(this,QStringLiteral("数据无效"),QStringLiteral("数据只能包含 0～9、A～F。"));return;}payload.append(char(value));}
+        }
+        const QString summary=QStringLiteral("即将发送：\\nID：0x%1\\n类型：%2\\n格式：%3\\n数据：%4\\n\\n请确认该帧符合设备协议。")
+            .arg(id,extended?8:3,16,QChar('0')).arg(remote?QStringLiteral("远程帧"):QStringLiteral("数据帧"))
+            .arg(extended?QStringLiteral("扩展帧"):QStringLiteral("标准帧")).arg(remote?QStringLiteral("无"):bytes(payload));
+        if(QMessageBox::warning(this,QStringLiteral("确认发送"),summary,QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        CanFrame frame;frame.id=id;frame.extended=extended;frame.remote=remote;frame.data=payload;QString error;
+        if(!can_->send(frame,&error))QMessageBox::critical(this,QStringLiteral("发送失败"),error);
+        else statusBar()->showMessage(QStringLiteral("CAN 手动帧发送成功"),3000);
+    });
     return page(w);
 }
 
