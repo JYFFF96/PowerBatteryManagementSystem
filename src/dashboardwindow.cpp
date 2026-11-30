@@ -805,7 +805,7 @@ QWidget *DashboardWindow::createCommands() {
         });
     };
     connect(commandTable_,&QTableWidget::customContextMenuRequested,this,[this,addCommand](const QPoint &pos){
-        QMenu menu(this);QAction *add=menu.addAction(QStringLiteral("添加新命令"));
+        QMenu menu(this);QAction *add=menu.addAction(QStringLiteral("添加新数据"));
         if(menu.exec(commandTable_->viewport()->mapToGlobal(pos))==add)addCommand();
     });
 
