@@ -435,7 +435,12 @@ void DashboardWindow::setupUi() {
     baudBox_->setCurrentIndex(0);
     baudBox_->setToolTip(QStringLiteral("TKB V1.1 默认 250 kbps；500 kbps 供硬件配置测试"));hl->addWidget(baudBox_);
     connectButton_=button(QStringLiteral("● 开始连接"),"primary");hl->addWidget(connectButton_);
-    demoButton_=button(QStringLiteral("启动模拟"),"primary");hl->addWidget(demoButton_);
+#if ENABLE_SIMULATION_BUTTON
+    demoButton_=button(QStringLiteral("启动模拟"),"primary");
+    hl->addWidget(demoButton_);
+#else
+    demoButton_=nullptr;
+#endif
     connection_=label(QStringLiteral("● 已断开"));hl->addWidget(connection_);
     outer->addWidget(top);
 
@@ -497,7 +502,9 @@ void DashboardWindow::setupUi() {
         spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     mainLayout->addWidget(stack_,1);body->addWidget(mainArea,1);outer->addLayout(body,1);
     connect(connectButton_,&QPushButton::clicked,this,[this]{toggleCan();});
+#if ENABLE_SIMULATION_BUTTON
     connect(demoButton_,&QPushButton::clicked,this,[this]{demo_?stopDemo():startDemo();});
+#endif
 }
 
 void DashboardWindow::switchPage(int index) {
@@ -1216,13 +1223,13 @@ void DashboardWindow::updateConnectionText() {
         connectButton_->setObjectName("danger");
         connection_->setText(QStringLiteral("● 已连接"));
         connection_->setStyleSheet("color:#55cd90;");
-        demoButton_->setEnabled(false);
+        if(demoButton_)demoButton_->setEnabled(false);
     } else {
         connectButton_->setText(QStringLiteral("● 开始连接"));
         connectButton_->setObjectName("primary");
         connection_->setText(QStringLiteral("● 已断开"));
         connection_->setStyleSheet("color:#ed645d;");
-        demoButton_->setEnabled(true);
+        if(demoButton_)demoButton_->setEnabled(true);
     }
     // Qt style sheets need repolish when the button's objectName changes.
     connectButton_->style()->unpolish(connectButton_);
