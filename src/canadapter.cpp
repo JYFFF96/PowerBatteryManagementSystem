@@ -1,6 +1,7 @@
 #include "canadapter.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <cstring>
 
 CanAdapter::CanAdapter(QObject *parent) : QThread(parent)
 {
@@ -117,12 +118,14 @@ void CanAdapter::run()
             frames.reserve(int(count));
             for (quint32 i = 0; i < count; ++i) {
                 const CanObject &v = buffer[i];
-                if (v.remoteFlag || v.dataLen != 8 || v.externFlag != 1)
+                if (v.dataLen > 8)
                     continue;
                 CanFrame f;
                 f.id = v.id;
-                f.extended = true;
-                f.data = QByteArray(reinterpret_cast<const char *>(v.data), 8);
+                f.extended = v.externFlag == 1;
+                f.remote = v.remoteFlag == 1;
+                f.data = f.remote ? QByteArray()
+                                  : QByteArray(reinterpret_cast<const char *>(v.data), int(v.dataLen));
                 frames.push_back(f);
             }
             if (!frames.isEmpty()) emit framesReceived(frames);
