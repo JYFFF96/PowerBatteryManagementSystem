@@ -27,6 +27,14 @@ endif()
 
 target_link_libraries(PowerBatteryManagementSystem PRIVATE Qt6::Widgets Qt6::PrintSupport)
 target_include_directories(PowerBatteryManagementSystem PRIVATE thirdparty/qcustomplot)
+
+# Put Debug and Release executables in an "output" folder under the
+# corresponding build configuration directory.
 set_target_properties(PowerBatteryManagementSystem PROPERTIES
     WIN32_EXECUTABLE TRUE
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/output"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/output"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/output"
+    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/output"
+    RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/output"
 )

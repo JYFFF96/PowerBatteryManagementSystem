@@ -19,17 +19,15 @@ HEADERS += \
     src/canadapter.h \
     thirdparty/qcustomplot/qcustomplot.h
 
-INCLUDEPATH += $PWD/src $PWD/thirdparty/qcustomplot
+INCLUDEPATH += $$PWD/src $$PWD/thirdparty/qcustomplot
 
 win32 {
     # Include Windows ICO in executable.
     RC_FILE = $$PWD/resources/app.rc
 
-    CONFIG(debug, debug|release) {
-        DESTDIR = $$OUT_PWD/debug
-    } else {
-        DESTDIR = $$OUT_PWD/release
-    }
+    # Keep the executable in an output folder inside each Qt Creator
+    # configuration directory (Debug and Release have separate build dirs).
+    DESTDIR = $$OUT_PWD/output
 
     # Use your licensed 64-bit ControlCAN.dll from mmWaveRadar/libs/.
     # Copy it next to the generated executable; no import .lib is required
