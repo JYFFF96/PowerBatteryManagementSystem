@@ -63,6 +63,10 @@ QString n(double x, int digits = 2) { return QString::number(x,'f',digits); }
 QString canId(quint32 id) { return QString("0x%1").arg(id,8,16,QChar('0')).toUpper().replace("0X","0x"); }
 QString bytes(const QByteArray &d) { return QString::fromLatin1(d.toHex(' ').toUpper()); }
 QString classify(quint32 id) {
+    // Match the complete TKB BMS CAN ID family before decoding FID.
+    // IDs such as 0x1819A1A4 must never be labelled as cell voltage.
+    if ((id & 0xFF00FFFFu) != 0x02008100u)
+        return QStringLiteral("其他帧");
     const int fid = int((id >> 16) & 255);
     if (fid == 1) return QStringLiteral("FID-01 总压");
     if (fid == 2) return QStringLiteral("FID-02 状态/SOC");
@@ -688,7 +692,7 @@ QWidget *DashboardWindow::createFaults() {
         faultCounts_<<v;cl->addWidget(v);row->addWidget(card);
     }
     l->addLayout(row);
-    l->addWidget(label(QStringLiteral("故障状态矩阵 · TKB V1.1 · 0x02058100 · 等级 0/1/2/3"),"sectionTitle"));
+    l->addWidget(label(QStringLiteral("BMS 原始故障 · FID05 (0x02058100) · 与系统设置的本地阈值告警独立"),"sectionTitle"));
     faultTable_=table({QStringLiteral("故障名称"),QStringLiteral("等级"),QStringLiteral("来源字节"),QStringLiteral("状态")});
     faultNames_={QStringLiteral("电源过压"),QStringLiteral("电源欠压"),QStringLiteral("绝缘检测模块通讯故障"),
         QStringLiteral("绝缘电阻过低"),QStringLiteral("单体过压"),QStringLiteral("单体欠压"),
@@ -784,7 +788,7 @@ QWidget *DashboardWindow::createRecording() {
     recordTable_=table({QStringLiteral("时间戳"),QStringLiteral("方向"),QStringLiteral("CAN ID"),
         QStringLiteral("DATA[0..7]"),QStringLiteral("解析")});
     l->addWidget(recordTable_,1);
-    recordDetail_=label(QStringLiteral("录制数据存于内存，导出 CSV 后可用于离线分析；超出缓冲上限覆盖最早帧。"),"muted");
+    recordDetail_=label(QStringLiteral("CSV 从完整录制缓冲导出（不受表格 1000 行显示上限影响）；超出缓冲上限覆盖最早帧。"),"muted");
     l->addWidget(recordDetail_);
     connect(recordButton_,&QPushButton::clicked,this,[this]{
         recording_=true;recordedCount_=0;captured_.clear();recordTable_->setRowCount(0);
@@ -1092,7 +1096,11 @@ QWidget *DashboardWindow::createSettings() {
         bf->addRow(title,edit);
     };
     batteryField(QStringLiteral("单体数量"),QStringLiteral("24"));
-    batteryField(QStringLiteral("温度路数"),QStringLiteral("4"));
+    liveTemperatureCount_=new QLineEdit(QStringLiteral("等待 BMS 报文"));
+    liveTemperatureCount_->setReadOnly(true);
+    liveTemperatureCount_->setFocusPolicy(Qt::NoFocus);
+    liveTemperatureCount_->setMinimumWidth(220);
+    bf->addRow(QStringLiteral("温度路数（BMS 实测）"),liveTemperatureCount_);
     batteryField(QStringLiteral("总电压额定"),QStringLiteral("76.8 V"));
     batteryField(QStringLiteral("单体内阻"),QStringLiteral("2.0 mΩ"));
     batteryField(QStringLiteral("额定容量"),QStringLiteral("50 Ah"));
@@ -1302,7 +1310,7 @@ void DashboardWindow::consumeFrames(const QVector<CanFrame> &frames) {
 }
 // Queued display updates: reception and decoding never insert QTableWidget rows.
 void DashboardWindow::addFrame(quint32 id,const QByteArray &raw,const QString &direction) {
-    const QStringList record={QDateTime::currentDateTime().toString("HH:mm:ss.zzz"),direction,
+    const QStringList record={QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz"),direction,
         canId(id),bytes(raw),classify(id)};
     pendingMonitorRows_.append(record);
     if(pendingMonitorRows_.size()>1000)
@@ -1460,7 +1468,12 @@ void DashboardWindow::refreshUi() {
     if(!displayDirty_ && !demo_ && !graphsDirty_)return;
     displayDirty_=false;
     const int numCells=24;
-    const int numTemps=24;
+    // The BMS FID01 reports the number of fitted temperature probes.
+    // Show only actual probes in the monitoring table; charts retain 24 slots.
+    const int numTemps=data_.hasSummary ? qBound(0,data_.temperatureCount,64) : 0;
+    if(liveTemperatureCount_)liveTemperatureCount_->setText(data_.hasSummary
+        ?QStringLiteral("%1 路").arg(numTemps)
+        :QStringLiteral("等待 BMS 报文"));
     if(cellBarRemark_ && highVoltage_ && lowVoltage_)
         cellBarRemark_->setText(QStringLiteral("过压 %1V · 欠压 %2V")
             .arg(n(highVoltage_->value()/1000.0,2))
@@ -1523,14 +1536,15 @@ void DashboardWindow::refreshUi() {
     overviewValues_[4]->setText(QStringLiteral("● ")+state);
     overviewValues_[4]->setStyleSheet(QStringLiteral("font-size:21px;font-weight:700;color:%1;").arg(color));
 
-    // The fault byte reports 13 known fields with level 1/2/3, not trip counts.
+    // Clearly distinguish BMS-reported faults from local threshold warnings.
+    // The levels below originate from FID05, not from UI alarm settings.
     int severe=0;
     for(const QString &fault:data_.faults) {
         if(fault.contains(QStringLiteral("（3级）")))++severe;
     }
     overviewNotes_[4]->setText(data_.hasFaultFrame
-        ?QStringLiteral("三级故障：%1 项 / 当前故障 %2 项").arg(severe).arg(data_.faults.size())
-        :QStringLiteral("三级故障：-- / 当前故障 --"));
+        ?QStringLiteral("BMS 上报：三级故障 %1 项 / 当前故障 %2 项").arg(severe).arg(data_.faults.size())
+        :QStringLiteral("BMS 上报：三级故障 -- / 当前故障 --"));
     overviewNotes_[4]->setStyleSheet("color:#71839c;font-size:11px;");
 
     overviewValues_[5]->setText(data_.hasCellExtremes
@@ -1622,4 +1636,35 @@ void DashboardWindow::exportTable(QTableWidget *source,const QString &name) {
         out<<'\n';
     }
 }
-void DashboardWindow::exportFrames() {exportTable(recordTable_,QStringLiteral("bms_can_log.csv"));}
+void DashboardWindow::exportFrames() {
+    if(captured_.isEmpty()) {
+        QMessageBox::information(this,QStringLiteral("没有可导出的数据"),
+                                 QStringLiteral("请先开始录制并接收 CAN 报文。"));
+        return;
+    }
+    const QString path=QFileDialog::getSaveFileName(
+        this,QStringLiteral("导出全部录制缓冲"),QStringLiteral("bms_can_log.csv"),
+        QStringLiteral("CSV (*.csv)"));
+    if(path.isEmpty())return;
+    QFile file(path);
+    if(!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this,QStringLiteral("导出失败"),file.errorString());
+        return;
+    }
+    QTextStream out(&file);
+    out.setEncoding(QStringConverter::Utf8);
+    const auto quote=[](QString value) {
+        value.replace(QStringLiteral("\""),QStringLiteral("\"\""));
+        return QStringLiteral("\"")+value+QStringLiteral("\"");
+    };
+    out << QStringLiteral("时间戳,方向,CAN ID,DATA[0..7],解析\n");
+    for(const QStringList &record:captured_) {
+        for(int c=0;c<record.size();++c) {
+            if(c)out<<',';
+            out<<quote(record[c]);
+        }
+        out<<'\n';
+    }
+    if(out.status()!=QTextStream::Ok)
+        QMessageBox::warning(this,QStringLiteral("导出失败"),QStringLiteral("写入 CSV 时出现错误。"));
+}
