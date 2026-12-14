@@ -29,22 +29,9 @@ win32 {
     # configuration directory (Debug and Release have separate build dirs).
     DESTDIR = $$OUT_PWD/output
 
-    # Prefer the x64 vendor SDK from ControlCAN_demo.zip when installed.
-    # USBCAN-I (VCI_USBCAN1=3) requires ControlCAN.dll and the vendor
-    # kerneldlls/USBCAN.dll backend in the same output directory.
-    # Keep the existing legacy DLL fallback for USBCAN-II.
-    SDK_DIR = $$PWD/libs/ControlCANx64
-    SDK_DLL = $$SDK_DIR/ControlCAN.dll
-    SDK_KERNELS = $$SDK_DIR/kerneldlls
-    exists($$SDK_DLL) {
-        QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$SDK_DLL) $$shell_path($$DESTDIR/ControlCAN.dll) $$escape_expand(\\n)
-        exists($$SDK_KERNELS) {
-            QMAKE_POST_LINK += $$QMAKE_COPY_DIR $$shell_path($$SDK_KERNELS) $$shell_path($$DESTDIR/kerneldlls) $$escape_expand(\\n)
-        }
-    } else {
-        DLL_PATH = $$PWD/libs/ControlCAN.dll
-        exists($$DLL_PATH) {
-            QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$DLL_PATH) $$shell_path($$DESTDIR/ControlCAN.dll) $$escape_expand(\\n)
-        }
+    # Use the project's original USBCAN-II ControlCAN.dll only.
+    DLL_PATH = $$PWD/libs/ControlCAN.dll
+    exists($$DLL_PATH) {
+        QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$DLL_PATH) $$shell_path($$DESTDIR/ControlCAN.dll) $$escape_expand(\\n)
     }
 }
