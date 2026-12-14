@@ -667,7 +667,11 @@ QWidget *DashboardWindow::createOverview() {
             ?QStringLiteral("过压 3.65V · 欠压 2.75V")
             :QStringLiteral("高温 55°C · 低温 -30°C"));
         if(i==0)cellBarRemark_=remark;
-        else tempBarRemark_=remark;
+        else {
+            tempBarRemark_=remark;
+            remark->setWordWrap(true);
+            remark->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        }
         remark->setStyleSheet("font-size:10px;color:#71839c;");
         header->addSpacing(6);
         header->addWidget(remark,0,Qt::AlignVCenter);
@@ -676,7 +680,7 @@ QWidget *DashboardWindow::createOverview() {
         g->setBarValueDecimals(i==0?3:0);
         graphs_<<g;
         cardLayout->addWidget(g,1);
-        bottom->addWidget(card,1);
+        bottom->addWidget(card,i==0 ? 2 : 1);
     }
     l->addLayout(bottom,3);
     return page(w);
