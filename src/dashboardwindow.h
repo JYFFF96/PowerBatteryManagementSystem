@@ -105,10 +105,9 @@ private:
     QLabel *cellBarRemark_ = nullptr;
     QLabel *tempBarRemark_ = nullptr;
     QVector<QLabel *> cellValues_, cellNotes_;
-    QWidget *deltaCard_ = nullptr;
     QVector<QLabel *> faultCounts_;
     QVector<QLabel *> recordingValues_;
-    QVector<QLabel *> temperatureValues_;
+    QVector<QLabel *> temperatureValues_, temperatureNotes_;
     QVector<QLabel *> footerValues_;
     QVector<QString> faultNames_;
     QStackedWidget *stack_ = nullptr;

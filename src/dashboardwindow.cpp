@@ -686,16 +686,14 @@ QWidget *DashboardWindow::createOverview() {
     return page(w);
 }
 
-QWidget *DashboardWindow::createCells() {
-    auto *w=new QWidget;auto *l=vertical(w,14);
+static QHBoxLayout *metricCards(const QStringList &titles, QVector<QLabel *> &values,
+                                QVector<QLabel *> &notes) {
     auto *row=new QHBoxLayout;
     row->setSpacing(12);
-    const QStringList titles={"最高电压","最低电压","平均电压","压差 ΔV"};
     const QStringList roles={"metricRed","metricPurple","metricBlue","metricYellow"};
     for(int i=0;i<4;++i) {
         auto *card=new QFrame;
         card->setObjectName("panel");
-        if(i==3) deltaCard_=card;
         auto *cl=vertical(card,14);
         cl->setSpacing(3);
         cl->addWidget(label(titles[i],"muted"));
@@ -704,13 +702,24 @@ QWidget *DashboardWindow::createCells() {
         auto *note=label("--","muted");
         note->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
         note->setWordWrap(true);
-        cellValues_<<value;
-        cellNotes_<<note;
+        values<<value;
+        notes<<note;
         cl->addWidget(value);
         cl->addWidget(note);
         row->addWidget(card,1);
     }
-    l->addLayout(row);
+    return row;
+}
+
+static void highlightMetric(QLabel *value,bool alarm) {
+    QWidget *card=value->parentWidget();
+    const QString border=alarm?QStringLiteral("QFrame#panel {border:1px solid #f5be43;}"):QString();
+    if(card->styleSheet()!=border) card->setStyleSheet(border);
+}
+
+QWidget *DashboardWindow::createCells() {
+    auto *w=new QWidget;auto *l=vertical(w,14);
+    l->addLayout(metricCards({"最高电压","最低电压","平均电压","压差 ΔV"},cellValues_,cellNotes_));
     auto *g=new GraphWidget(true);graphs_<<g;
     g->setBarValueDecimals(3);
     balance_=label("--","muted");l->addWidget(balance_);
@@ -728,17 +737,11 @@ QWidget *DashboardWindow::createCells() {
 
 QWidget *DashboardWindow::createTemperatures() {
     auto *w=new QWidget;auto *l=vertical(w,14);
-    auto *row=new QHBoxLayout;
-    for(const auto &title:{QStringLiteral("最高温度"),QStringLiteral("最低温度"),
-                          QStringLiteral("平均温度"),QStringLiteral("温差")}) {
-        auto *card=new QFrame;card->setObjectName("panel");auto *cl=vertical(card);
-        cl->addWidget(label(title,"muted"));auto *v=label("--","metricBlue");
-        temperatureValues_<<v;cl->addWidget(v);row->addWidget(card);
-    }
-    l->addLayout(row);
+    l->addLayout(metricCards({"最高温度","最低温度","平均温度","温差 ΔT"},
+                             temperatureValues_,temperatureNotes_));
     auto *g=new GraphWidget(true);graphs_<<g;
     g->setBarValueDecimals(0);
-    l->addWidget(panel(QStringLiteral("温度分布"),g),2);
+    l->addWidget(panel(QStringLiteral("温度分布 · 红色最高 / 紫色最低"),g),2);
     temperatureTable_=table({QStringLiteral("编号"),QStringLiteral("温度(°C)"),QStringLiteral("与平均偏差(°C)"),QStringLiteral("状态")});
     l->addWidget(temperatureTable_,4);return page(w);
 }
@@ -1745,8 +1748,7 @@ void DashboardWindow::refreshUi() {
     const QString deltaState=!cellExt?QStringLiteral("等待数据"):
         deltaAlarm?QStringLiteral("需均衡"):QStringLiteral("阈值内");
     cellNotes_[3]->setText(QStringLiteral("阈值 %1mV · %2").arg(deltaThreshold,deltaState));
-    const QString border=deltaAlarm?QStringLiteral("QFrame#panel {border:1px solid #f5be43;}"):QString();
-    if(deltaCard_->styleSheet()!=border) deltaCard_->setStyleSheet(border);
+    highlightMetric(cellValues_[3],deltaAlarm);
     if(cellTable_&&cellTable_->rowCount()!=numCells)cellTable_->setRowCount(numCells);
     for(int i=0;i<numCells;++i){
         double v=data_.cells[i];bool valid=data_.hasSummary && i<data_.cellCount && v>=0;
@@ -1772,18 +1774,31 @@ void DashboardWindow::refreshUi() {
             item->setText(row[j]);item->setToolTip(row[j]);item->setForeground(alarm?red:QColor("#c5d8ed"));
         }
     }
-    double tempSum=0;int tempSamples=0,maxT=-999,minT=999;
-    for(int i=0;i<numTemps;++i)if(data_.hasSummary && i<data_.temperatureCount && data_.temperatures[i]!=-999) {
-        int t=data_.temperatures[i];tempSum+=t;++tempSamples;maxT=qMax(maxT,t);minT=qMin(minT,t);
+    double tempSum=0;
+    int tempSamples=0;
+    for(int i=0;data_.hasSummary && i<numTemps;++i) {
+        if(data_.temperatures[i]==-999) continue;
+        tempSum+=data_.temperatures[i];
+        ++tempSamples;
     }
     const double tempAvg=tempSamples?tempSum/tempSamples:0;
-    const QStringList tv={
-        data_.hasTempExtremes?QString::number(data_.maxTemperature)+" °C\n"+location(data_.maxTempModule,data_.maxTempIndex):QStringLiteral("--"),
-        data_.hasTempExtremes?QString::number(data_.minTemperature)+" °C\n"+location(data_.minTempModule,data_.minTempIndex):QStringLiteral("--"),
-        tempSamples?n(tempAvg,1)+QStringLiteral(" °C"):QStringLiteral("--"),
-        data_.hasTempExtremes?QString::number(data_.maxTemperature-data_.minTemperature)+QStringLiteral(" °C"):QStringLiteral("--")
-    };
-    for(int i=0;i<temperatureValues_.size();++i)temperatureValues_[i]->setText(tv[i]);
+    const bool tempExt=data_.hasTempExtremes;
+    const bool hot=tempExt && data_.maxTemperature>highTemperature_->value();
+    const bool cold=tempExt && data_.minTemperature<lowTemperature_->value();
+    temperatureValues_[0]->setText(tempExt?QString::number(data_.maxTemperature)+" °C":"--");
+    temperatureValues_[1]->setText(tempExt?QString::number(data_.minTemperature)+" °C":"--");
+    temperatureValues_[2]->setText(tempSamples?n(tempAvg,1)+" °C":"--");
+    temperatureValues_[3]->setText(tempExt?QString::number(data_.maxTemperature-data_.minTemperature)+" °C":"--");
+    temperatureNotes_[0]->setText(tempExt?QString("#%1").arg(data_.maxTempIndex)
+        +(hot?QStringLiteral(" · 高温告警"):QString()):QStringLiteral("--"));
+    temperatureNotes_[1]->setText(tempExt?QString("#%1").arg(data_.minTempIndex)
+        +(cold?QStringLiteral(" · 低温告警"):QString()):QStringLiteral("--"));
+    temperatureNotes_[2]->setText(data_.hasSummary?QStringLiteral("有效温感 %1 / %2 路")
+        .arg(tempSamples).arg(numTemps):QStringLiteral("等待数据"));
+    temperatureNotes_[3]->setText(tempExt?QStringLiteral("最高 %1°C − 最低 %2°C")
+        .arg(data_.maxTemperature).arg(data_.minTemperature):QStringLiteral("--"));
+    highlightMetric(temperatureValues_[0],hot);
+    highlightMetric(temperatureValues_[1],cold);
     if(temperatureTable_&&temperatureTable_->rowCount()!=numTemps)temperatureTable_->setRowCount(numTemps);
     for(int i=0;i<numTemps;++i) {
         int t=data_.temperatures[i];bool valid=data_.hasSummary && i<data_.temperatureCount && t!=-999;
