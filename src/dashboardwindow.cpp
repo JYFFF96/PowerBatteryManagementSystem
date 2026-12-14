@@ -10,6 +10,9 @@
 #include <QRegularExpression>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <limits>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
@@ -62,12 +65,44 @@ QVBoxLayout *vertical(QWidget *parent, int margin = 12) {
 QString n(double x, int digits = 2) { return QString::number(x,'f',digits); }
 QString canId(quint32 id) { return QString("0x%1").arg(id,8,16,QChar('0')).toUpper().replace("0X","0x"); }
 QString bytes(const QByteArray &d) { return QString::fromLatin1(d.toHex(' ').toUpper()); }
+const QStringList logColumns={"时间戳","方向","CAN ID","DATA[0..7]","解析","序号","通道","帧格式","帧类型","DLC","间隔(ms)","频率(Hz)","硬件时间戳(原始)"};
+QByteArray csvLine(QStringList row) {
+    for (QString &field:row) field='"'+field.replace("\"","\"\"")+'"';
+    return (row.join(',')+"\r\n").toUtf8();
+}
+QString location(int module,int index) {
+    return QStringLiteral("M%1 #%2").arg(module).arg(index,3,10,QChar('0'));
+}
+QString rawCode(int code) {
+    return "0x"+QString::number(code,16).toUpper().rightJustified(2,'0')+" ("+QString::number(code)+")";
+}
+QString describe(int fid,const BmsState &s) {
+    switch(fid) {
+    case 1: return QStringLiteral("%1串，%2路温感，总压%3 V").arg(s.cellCount).arg(s.temperatureCount).arg(n(s.packVoltage,1));
+    case 2: return QStringLiteral("%1 A，%2，SOC %3%，SOH %4%，故障码 %5")
+        .arg(n(s.currentRawAmps,1),QStringList{"静态","充电","放电"}.value(s.chargeState,"未知"))
+        .arg(s.soc).arg(s.soh).arg(rawCode(s.severeFaultCode));
+    case 3: return QStringLiteral("最高 %1 V (%2)，最低 %3 V (%4)，压差 %5 mV")
+        .arg(n(s.maxCellVoltage,3),location(s.maxCellModule,s.maxCellIndex),n(s.minCellVoltage,3),
+             location(s.minCellModule,s.minCellIndex),n((s.maxCellVoltage-s.minCellVoltage)*1000,0));
+    case 4: return QStringLiteral("最高 %1℃ (%2)，最低 %3℃ (%4)").arg(s.maxTemperature)
+        .arg(location(s.maxTempModule,s.maxTempIndex)).arg(s.minTemperature).arg(location(s.minTempModule,s.minTempIndex));
+    case 5: return s.faults.isEmpty()?QStringLiteral("无故障"):s.faults.join("，");
+    default:
+        const bool temp=fid>=0x46;
+        const int width=temp?8:4, start=(fid-(temp?0x46:0x10))*width;
+        QStringList fields;
+        for(int i=start;i<start+width;++i) {
+            if(s.hasSummary && i>=(temp?s.temperatureCount:s.cellCount)) break;
+            fields<<QString("#%1=").arg(i+1)+(temp?QString::number(s.temperatures[i])+"℃":n(s.cells[i],3)+" V");
+        }
+        return fields.isEmpty()?QStringLiteral("超出已配置路数"):fields.join("，");
+    }
+}
 QString classify(quint32 id) {
     // Match the complete TKB BMS CAN ID family before decoding FID.
     // IDs such as 0x1819A1A4 must never be labelled as cell voltage.
-    if ((id & 0xFF00FFFFu) != 0x02008100u)
-        return QStringLiteral("其他帧");
-    const int fid = int((id >> 16) & 255);
+    const int fid=tkbFid(id,true,false,8);
     if (fid == 1) return QStringLiteral("FID-01 总压");
     if (fid == 2) return QStringLiteral("FID-02 状态/SOC");
     if (fid == 3) return QStringLiteral("FID-03 单体极值");
@@ -220,8 +255,7 @@ public:
             for(int i=0;i<maxCount;++i) {
                 if (times[i]<=lastKey_ || times[i]<cutoff)continue;
                 const double value=series[k][i];
-                if(std::isfinite(value) && value>-500)
-                    graph(k)->addData(times[i],value);
+                graph(k)->addData(times[i],value>-500?value:std::numeric_limits<double>::quiet_NaN());
             }
             graph(k)->data()->removeBefore(cutoff);
         }
@@ -263,16 +297,16 @@ public:
         const auto values=series.isEmpty()?QVector<double>{}:series.first();
         QVector<double> xs[3],ys[3];
         double minValue=1e100,maxValue=-1e100;
-        int minIndex=-1,maxIndex=-1;
+        int minIndex=-1;
         for(int i=0;i<values.size();++i) {
             const double v=values[i];
             if(!std::isfinite(v)||v<-500)continue;
             if(v<minValue){minValue=v;minIndex=i;}
-            if(v>maxValue){maxValue=v;maxIndex=i;}
+            if(v>maxValue){maxValue=v;}
         }
         for(int i=0;i<values.size();++i) {
             const double v=values[i];if(!std::isfinite(v)||v<-500)continue;
-            const int index=i==maxIndex?1:i==minIndex?2:0;
+            const int index=maxValue==minValue?0:v==maxValue?1:v==minValue?2:0;
             xs[index].append(i+1);ys[index].append(v);
         }
         for(int j=0;j<3;++j) {
@@ -323,7 +357,7 @@ DashboardWindow::DashboardWindow(QWidget *parent) : QMainWindow(parent) {
     updateConnectionText();
     refreshUi();
 }
-DashboardWindow::~DashboardWindow(){ stopManualCycle(); if(can_)can_->close(); }
+DashboardWindow::~DashboardWindow(){ writer_.finish(); stopManualCycle(); if(can_)can_->close(); }
 
 QWidget *DashboardWindow::panel(const QString &name,QWidget *content) {
     auto *w=new QFrame; w->setObjectName("panel");
@@ -633,7 +667,7 @@ QWidget *DashboardWindow::createOverview() {
         header->addWidget(remark,0,Qt::AlignVCenter);
         cardLayout->addLayout(header);
         auto *g=new GraphWidget(true);
-        g->setBarValueDecimals(i==0?2:0);
+        g->setBarValueDecimals(i==0?3:0);
         graphs_<<g;
         cardLayout->addWidget(g,1);
         bottom->addWidget(card,1);
@@ -655,8 +689,11 @@ QWidget *DashboardWindow::createCells() {
     }
     l->addLayout(row);
     auto *g=new GraphWidget(true);graphs_<<g;
-    l->addWidget(panel(QStringLiteral("单体电压分布 · 协议 FID 0x10～0x3F"),g),2);
+    g->setBarValueDecimals(3);
+    balance_=label("--","muted");l->addWidget(balance_);
+    l->addWidget(panel(QStringLiteral("单体电压分布 · 红色最高 / 紫色最低"),g),2);
     cellTable_=table({QStringLiteral("编号"),QStringLiteral("单体电压(V)"),QStringLiteral("偏差(mV)"),QStringLiteral("状态")});
+    cellTable_->horizontalHeader()->setSectionResizeMode(3,QHeaderView::ResizeToContents);
     auto *actions=new QWidget;auto *al=new QHBoxLayout(actions);al->setContentsMargins(0,0,0,0);
     al->addWidget(label(QStringLiteral("仅展示已收到的电压数据，未上报显示 --"),"muted"));al->addStretch();
     auto *exp=button(QStringLiteral("导出 CSV"),"primary");al->addWidget(exp);
@@ -677,6 +714,7 @@ QWidget *DashboardWindow::createTemperatures() {
     }
     l->addLayout(row);
     auto *g=new GraphWidget(true);graphs_<<g;
+    g->setBarValueDecimals(0);
     l->addWidget(panel(QStringLiteral("温度分布 · 协议 FID 0x46～0x4D（厂家待确认）"),g),2);
     temperatureTable_=table({QStringLiteral("编号"),QStringLiteral("温度(°C)"),QStringLiteral("与平均偏差(°C)"),QStringLiteral("状态")});
     l->addWidget(temperatureTable_,4);return page(w);
@@ -693,13 +731,23 @@ QWidget *DashboardWindow::createFaults() {
     }
     l->addLayout(row);
     l->addWidget(label(QStringLiteral("BMS 原始故障 · FID05 (0x02058100) · 与系统设置的本地阈值告警独立"),"sectionTitle"));
-    faultTable_=table({QStringLiteral("故障名称"),QStringLiteral("等级"),QStringLiteral("来源字节"),QStringLiteral("状态")});
-    faultNames_={QStringLiteral("电源过压"),QStringLiteral("电源欠压"),QStringLiteral("绝缘检测模块通讯故障"),
-        QStringLiteral("绝缘电阻过低"),QStringLiteral("单体过压"),QStringLiteral("单体欠压"),
-        QStringLiteral("总压过高"),QStringLiteral("总压过低"),QStringLiteral("高温"),
-        QStringLiteral("低温"),QStringLiteral("充电过流"),QStringLiteral("放电过流"),QStringLiteral("SOC过低")};
+    faultSummary_=label("--","muted");l->addWidget(faultSummary_);
+    faultTable_=table({QStringLiteral("故障名称"),QStringLiteral("等级"),QStringLiteral("来源字节"),QStringLiteral("状态"),"本次次数","持续(s)"});
+    for(const auto &field:faultFields) faultNames_<<QString::fromUtf8(field.name);
     faultTable_->setRowCount(faultNames_.size());
-    l->addWidget(faultTable_,1);return page(w);
+    faultTable_->setMinimumHeight(220);
+    l->addWidget(faultTable_,2);
+    auto *tools=new QHBoxLayout;
+    tools->addWidget(label("故障变化记录 · 最近 2000 条","sectionTitle"));
+    tools->addStretch();
+    auto *save=button("导出故障记录");
+    tools->addWidget(save);l->addLayout(tools);
+    events_=table({"时间","来源","故障名称","原等级","现等级","事件","本次次数","已持续(s)"});
+    events_->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);
+    events_->setMinimumHeight(150);
+    l->addWidget(events_,1);
+    connect(save,&QPushButton::clicked,this,[this]{exportTable(events_,"fault_history.csv");});
+    return page(w);
 }
 
 QWidget *DashboardWindow::createWaveforms() {
@@ -761,8 +809,12 @@ QWidget *DashboardWindow::createMonitor() {
     top->addStretch();
     auto *clear=button(QStringLiteral("清屏"));top->addWidget(clear);
     l->addLayout(top);
-    monitorTable_=table({QStringLiteral("时间戳"),QStringLiteral("方向"),QStringLiteral("CAN ID"),
-        QStringLiteral("DATA[0..7]"),QStringLiteral("解析")});
+    monitorTable_=table(logColumns);
+    monitorTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    monitorTable_->setColumnWidth(0,200);
+    monitorTable_->setColumnWidth(3,210);
+    monitorTable_->setColumnWidth(4,440);
+    monitorTable_->setColumnWidth(12,165);
     l->addWidget(monitorTable_,1);
     connect(clear,&QPushButton::clicked,this,[this]{monitorTable_->setRowCount(0);pendingMonitorRows_.clear();});
     return page(w);
@@ -771,7 +823,7 @@ QWidget *DashboardWindow::createMonitor() {
 QWidget *DashboardWindow::createRecording() {
     auto *w=new QWidget;auto *l=vertical(w,14);
     auto *row=new QHBoxLayout;
-    for(const auto &title:{QStringLiteral("录制时长"),QStringLiteral("已录制帧"),QStringLiteral("文件大小估计"),QStringLiteral("缓冲区")}) {
+    for(const auto &title:{QStringLiteral("录制时长"),QStringLiteral("已录制帧"),QStringLiteral("已写入大小"),QStringLiteral("缓冲区")}) {
         auto *card=new QFrame;card->setObjectName("panel");auto *cl=vertical(card);
         cl->addWidget(label(title,"muted"));auto *v=label("--","metricBlue");
         recordingValues_<<v;cl->addWidget(v);row->addWidget(card);
@@ -781,20 +833,36 @@ QWidget *DashboardWindow::createRecording() {
     recordState_=label(QStringLiteral("● 已停止 · 点击开始录制收集原始 CAN 报文"),"muted");
     recordButton_=button(QStringLiteral("▶ 开始录制"),"primary");
     stopRecordButton_=button(QStringLiteral("■ 停止录制"),"danger");
-    auto *exportBtn=button(QStringLiteral("导出 CSV"));
+    auto *exportBtn=button(QStringLiteral("导出最近缓冲"));
     controls->addWidget(recordState_);controls->addStretch();
     controls->addWidget(recordButton_);controls->addWidget(stopRecordButton_);controls->addWidget(exportBtn);
     l->addLayout(controls);
-    recordTable_=table({QStringLiteral("时间戳"),QStringLiteral("方向"),QStringLiteral("CAN ID"),
-        QStringLiteral("DATA[0..7]"),QStringLiteral("解析")});
+    recordTable_=table(logColumns);
+    recordTable_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    recordTable_->setColumnWidth(0,200);
+    recordTable_->setColumnWidth(3,210);
+    recordTable_->setColumnWidth(4,440);
+    recordTable_->setColumnWidth(12,165);
     l->addWidget(recordTable_,1);
-    recordDetail_=label(QStringLiteral("CSV 从完整录制缓冲导出（不受表格 1000 行显示上限影响）；超出缓冲上限覆盖最早帧。"),"muted");
+    recordDetail_=label("完整记录持续写入新 CSV 文件，表格仅显示最近 1000 帧。","muted");
+    recordDetail_->setWordWrap(true);
     l->addWidget(recordDetail_);
+    stopRecordButton_->setEnabled(false);
     connect(recordButton_,&QPushButton::clicked,this,[this]{
+        const QString path=QFileDialog::getSaveFileName(this,"新建完整录制文件",
+            QDateTime::currentDateTime().toString("'bms_'yyyyMMdd_HHmmss'.csv'"),"CSV (*.csv)",nullptr,QFileDialog::DontConfirmOverwrite);
+        if(path.isEmpty()) return;
+        if(QFileInfo::exists(path)) {
+            QMessageBox::warning(this,"文件已存在","请使用新的文件名，以保留原始记录。");return;
+        }
+        recordingPath_=path;
+        writer_.begin(path,csvLine(logColumns));
+        recordingStart_=clock_.elapsed();
         recording_=true;recordedCount_=0;captured_.clear();recordTable_->setRowCount(0);
-        recordState_->setText(QStringLiteral("● 正在录制"));pendingRecordRows_.clear();});
-    connect(stopRecordButton_,&QPushButton::clicked,this,[this]{
-        recording_=false;recordState_->setText(QStringLiteral("● 已停止"));});
+        recordButton_->setEnabled(false);stopRecordButton_->setEnabled(true);
+        recordDetail_->setText("完整 CSV · "+path);
+        recordState_->setText("● 正在录制");pendingRecordRows_.clear();});
+    connect(stopRecordButton_,&QPushButton::clicked,this,&DashboardWindow::stopRecording);
     connect(exportBtn,&QPushButton::clicked,this,[this]{exportFrames();});
     return page(w);
 }
@@ -1194,20 +1262,19 @@ void DashboardWindow::stopManualCycle() {
 void DashboardWindow::toggleCan() {
     if(can_->connected()) {
         stopManualCycle();
-        can_->close();protocol_.reset();data_=BmsState{};lastReceiveMs_=-1;
+        can_->close();resetSession();
         adapterBox_->setEnabled(true);channelBox_->setEnabled(true);
         deviceIndex_->setEnabled(true);baudBox_->setEnabled(true);
         updateConnectionText();refreshUi();return;
     }
     stopDemo();
-    protocol_.reset();data_=BmsState{};displayDirty_=true;refreshUi();
+    refreshUi();
     QString error;
     if(!can_->open(adapterBox_->currentData().toInt(),deviceIndex_->currentData().toInt(),channelBox_->currentData().toInt(),baudBox_->currentData().toInt(),&error)) {
         QMessageBox::warning(this,QStringLiteral("CAN 连接失败"),error+
             QStringLiteral("\n确认同目录有对应架构的 ControlCAN.dll，并已安装驱动。"));
         updateConnectionText();return;
     }
-    protocol_.reset();data_=BmsState{};lastReceiveMs_=-1;displayDirty_=true;
     adapterBox_->setEnabled(false);channelBox_->setEnabled(false);
     deviceIndex_->setEnabled(false);baudBox_->setEnabled(false);
     updateConnectionText();
@@ -1216,13 +1283,13 @@ void DashboardWindow::toggleCan() {
 }
 void DashboardWindow::startDemo() {
     if(can_->connected()) return;
-    protocol_.reset();data_=BmsState{};lastReceiveMs_=-1;
+    resetSession();
     demo_=true;demoStep_=0;demoTimer_->start();
     demoButton_->setText(QStringLiteral("停止模拟"));
     updateConnectionText();demoTick();
 }
 void DashboardWindow::stopDemo() {
-    demo_=false;demoTimer_->stop();
+    demo_=false;demoTimer_->stop();resetSession();
     if(demoButton_)demoButton_->setText(QStringLiteral("启动模拟"));
     updateConnectionText();
 }
@@ -1230,13 +1297,15 @@ void DashboardWindow::updateConnectionText() {
     if (can_ && can_->connected()) {
         connectButton_->setText(QStringLiteral("● 断开连接"));
         connectButton_->setObjectName("danger");
-        connection_->setText(QStringLiteral("● 已连接"));
-        connection_->setStyleSheet("color:#55cd90;");
+        const auto status=telemetry_.status(clock_.elapsed());
+        connection_->setText(QStringList{"● 已连接 · 等待数据","● BMS 通信正常","● 部分数据超时","● BMS 通信中断"}.at(status));
+        connection_->setStyleSheet(status==Telemetry::Online?"color:#55cd90;":
+            status==Telemetry::Offline?"color:#ed645d;":"color:#f5be43;");
         if(demoButton_)demoButton_->setEnabled(false);
     } else {
         connectButton_->setText(QStringLiteral("● 开始连接"));
         connectButton_->setObjectName("primary");
-        connection_->setText(QStringLiteral("● 已断开"));
+        connection_->setText(demo_?QStringLiteral("● 模拟数据"):QStringLiteral("● 已断开"));
         connection_->setStyleSheet("color:#ed645d;");
         if(demoButton_)demoButton_->setEnabled(true);
     }
@@ -1265,8 +1334,7 @@ void DashboardWindow::demoTick() {
     }
     auto make=[this](int fid,QByteArray d){
         CanFrame f;f.id=0x02008100u|(quint32(fid)<<16);f.extended=true;f.data=d;
-        ++receiveCount_;addFrame(f.id,f.data,QStringLiteral("SIM"));
-        protocol_.parse(f);
+        addFrame(f,QStringLiteral("SIM"));
     };
     auto set16=[](QByteArray &d,int offset,int value){
         d[offset]=char((value>>8)&255);d[offset+1]=char(value&255);
@@ -1293,30 +1361,89 @@ void DashboardWindow::demoTick() {
     data_=protocol_.state();
     appendSample();refreshUi();
 }
-void DashboardWindow::consumeFrames(const QVector<CanFrame> &frames) {
-    if(!can_->connected())return;
-    bool changed=false;
-    for(const auto &frame:frames) {
-        ++receiveCount_;
-        addFrame(frame.id,frame.data,QStringLiteral("RX"));
-        changed=protocol_.parse(frame)||changed;
-    }
-    if(changed) {
-        data_=protocol_.state();
-        lastReceiveMs_=clock_.elapsed();
-        liveDataDirty_=true;
-        displayDirty_=true;
+void DashboardWindow::resetSession() {
+    protocol_.reset();
+    data_=BmsState{};
+    telemetry_=Telemetry(clock_.elapsed());
+    previous_.clear();
+    history_={};
+    faultStale_=false;
+    liveDataDirty_=false;
+    displayDirty_=graphsDirty_=true;
+    if (!timestamps_.isEmpty()) appendSample(true);
+}
+
+void DashboardWindow::expireData(qint64 now) {
+    data_=protocol_.state();
+    auto fresh=[&](int id){return telemetry_.fresh(id,now);};
+    data_.hasSummary &= fresh(1);
+    data_.hasStatus &= fresh(2);
+    data_.hasCellExtremes &= fresh(3);
+    data_.hasTempExtremes &= fresh(4);
+    faultStale_=data_.hasFaultFrame && !fresh(5);
+    data_.hasFaultFrame &= fresh(5);
+    for(int i=0;i<data_.cells.size();++i)
+        if(!fresh(16+i/4)) data_.cells[i]=-1;
+    for(int i=0;i<data_.temperatures.size();++i)
+        if(!fresh(70+i/8)) data_.temperatures[i]=-999;
+}
+
+void DashboardWindow::trackFaults(qint64 now,const QString &stamp) {
+    for(int i=0;i<faultCount;++i) {
+        auto &h=history_[i];
+        const int old=h.level, level=protocol_.state().levels[i];
+        const auto start=h.since;
+        if(!h.change(level,now)) continue;
+        const QString event=old<0?"首次检测":!level?"恢复":!old?"产生":level>old?"升级":"降级";
+        const QStringList row={stamp,demo_?"模拟":"CAN",faultNames_[i],old<0?QString("--"):QString::number(old),
+            QString::number(level),event,QString::number(h.occurrences),start<0?"0":n((now-start)/1000.,1)};
+        events_->insertRow(0);
+        for(int j=0;j<row.size();++j) events_->setItem(0,j,new QTableWidgetItem(row[j]));
+        if(events_->rowCount()>2000) events_->removeRow(2000);
     }
 }
-// Queued display updates: reception and decoding never insert QTableWidget rows.
-void DashboardWindow::addFrame(quint32 id,const QByteArray &raw,const QString &direction) {
-    const QStringList record={QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss.zzz"),direction,
-        canId(id),bytes(raw),classify(id)};
+
+void DashboardWindow::consumeFrames(const QVector<CanFrame> &frames) {
+    if(!can_->connected())return;
+    for(const auto &frame:frames)
+        if(frame.session==can_->session()) addFrame(frame,QStringLiteral("RX"));
+}
+
+void DashboardWindow::addFrame(const CanFrame &f,const QString &direction) {
+    ++receiveCount_;
+    const auto now=f.receivedMs<0?clock_.elapsed():f.receivedMs-clock_.msecsSinceReference();
+    const auto stamp=QDateTime::fromMSecsSinceEpoch(f.wallMs?f.wallMs:QDateTime::currentMSecsSinceEpoch())
+        .toString("yyyy-MM-dd HH:mm:ss.zzz");
+    const int fid=(f.id>>16)&255;
+    const auto priorFault=telemetry_.seen[5];
+    QString detail=classify(f.id);
+    if(protocol_.parse(f)) {
+        const auto &s=protocol_.state();
+        telemetry_.receive(fid,now,s.cellCount,s.temperatureCount);
+        if(fid==5) {
+            // Exclude unobserved intervals from active-fault durations.
+            if(priorFault>=0 && now-priorFault>=Telemetry::timeout(5))
+                for(auto &h:history_) if(h.since>=0) h.since+=now-priorFault;
+            trackFaults(now,stamp);
+        }
+        detail+=" · "+describe(fid,s);
+        liveDataDirty_=displayDirty_=true;
+    } else if(f.remote || !f.extended || f.data.size()!=8) {
+        detail=f.remote?"远程帧":"未解析";
+    }
+    const quint32 key=f.id|(f.extended?0x80000000u:0u)|(f.remote?0x40000000u:0u);
+    const qint64 dt=previous_.contains(key)?now-previous_.value(key):-1;
+    previous_[key]=now;
+    const QStringList record={stamp,direction,canId(f.id),bytes(f.data),detail,QString::number(++sequence_),
+        demo_?"SIM":channelBox_->currentText(),f.extended?"扩展帧":"标准帧",f.remote?"远程帧":"数据帧",
+        QString::number(f.dlc<0?int(f.data.size()):f.dlc),dt<0?"":QString::number(dt),
+        dt>0?n(1000./dt):"",f.hardwareTick<0?"":QString::number(f.hardwareTick)};
     pendingMonitorRows_.append(record);
     if(pendingMonitorRows_.size()>1000)
         pendingMonitorRows_.remove(0,pendingMonitorRows_.size()-1000);
     if(recording_) {
         ++recordedCount_;
+        writer_.append(csvLine(record));
         captured_.append(record);
         if(captured_.size()>maxFrames_)captured_.remove(0,captured_.size()-maxFrames_);
         pendingRecordRows_.append(record);
@@ -1352,8 +1479,8 @@ void DashboardWindow::flushFrameRows() {
     flush(recordTable_,pendingRecordRows_,1000);
 }
 
-void DashboardWindow::appendSample() {
-    if(waveformPaused_)return;
+void DashboardWindow::appendSample(bool force) {
+    if(waveformPaused_ && !force)return;
     const double now=QDateTime::currentMSecsSinceEpoch()/1000.0;
     if(!timestamps_.isEmpty() && now<=timestamps_.last())return;
     double maxV=-999,minV=-999;
@@ -1395,7 +1522,7 @@ void DashboardWindow::updateGraphs() {
     QVector<double> cells(24,-999.0),temp(24,-999.0);
     // Fixed 24 positions on both charts; never create fake values for missing CAN data.
     for(int i=0;i<24;++i) {
-        if(data_.hasSummary && i<data_.cellCount)
+        if(data_.hasSummary && i<data_.cellCount && data_.cells[i]>=0)
             cells[i]=data_.cells[i];
         if(data_.hasSummary && i<data_.temperatureCount &&
            data_.temperatures[i]!=-999)
@@ -1411,25 +1538,24 @@ void DashboardWindow::updateGraphs() {
          QStringLiteral("最低电压 (V)")});
 }
 void DashboardWindow::updateFaults() {
-    const struct {const char *name;int byte;int shift;} fields[]={
-        {"电源过压",0,0},{"电源欠压",0,2},{"绝缘检测模块通讯故障",0,4},
-        {"绝缘电阻过低",0,6},{"单体过压",2,2},{"单体欠压",2,4},
-        {"总压过高",2,6},{"总压过低",3,0},{"高温",3,4},
-        {"低温",3,6},{"充电过流",4,0},{"放电过流",4,2},{"SOC过低",4,4}
-    };
     int counts[4]={0,0,0,0};
-    for(int i=0;i<13;++i) {
-        const QString name=QString::fromUtf8(fields[i].name);
-        int level=-1;
-        if(data_.hasFaultFrame) {
-            level=0;
-            for(int j=1;j<=3;++j)
-                if(data_.faults.contains(name+QStringLiteral("（%1级）").arg(j)))level=j;
-        }
+    const auto now=clock_.elapsed();
+    const auto last=telemetry_.seen[5];
+    const int highest=*std::max_element(data_.levels.cbegin(),data_.levels.cend());
+    faultSummary_->setText(QStringLiteral("最严重故障码 %1   ·   FID05 %2   ·   最近更新 %3")
+        .arg(data_.hasStatus?rawCode(data_.severeFaultCode):"--",
+             faultStale_?"已超时，保留上次等级":data_.hasFaultFrame?
+             QString("%1 项，最高 %2 级").arg(data_.faults.size()).arg(highest):"等待报文",
+             last<0?"--":n((now-last)/1000.,1)+" 秒前"));
+    for(int i=0;i<faultCount;++i) {
+        const QString name=QString::fromUtf8(faultFields[i].name);
+        const int level=data_.hasFaultFrame || faultStale_?data_.levels[i]:-1;
+        const auto &h=history_[i];
         if(level>0)counts[i<4?0:i<8?1:i<10?2:3]++;
         QStringList row={name,level<0?QStringLiteral("--"):QString::number(level),
-            QStringLiteral("BYTE%1 bit[%2:%3]").arg(fields[i].byte+1).arg(fields[i].shift+1).arg(fields[i].shift),
-            level<0?QStringLiteral("未收到"):level==0?QStringLiteral("无故障"):QStringLiteral("%1级故障").arg(level)};
+            QStringLiteral("BYTE%1 bit[%2:%3]").arg(faultFields[i].byte+1).arg(faultFields[i].shift+1).arg(faultFields[i].shift),
+            faultStale_?"超时 · 上次值":level<0?"未收到":level==0?"无故障":QString("%1级故障").arg(level),
+            QString::number(h.occurrences),h.since<0?"--":n(((faultStale_?last:now)-h.since)/1000.,1)};
         for(int j=0;j<row.size();++j){
             auto *item=faultTable_->item(i,j);
             if(!item){item=new QTableWidgetItem;faultTable_->setItem(i,j,item);}
@@ -1442,6 +1568,20 @@ void DashboardWindow::updateFaults() {
 void DashboardWindow::refreshUi() {
     updateConnectionText();
     const qint64 nowMs=clock_.elapsed();
+    refreshRecording();
+    if(can_->connected()) {
+        const auto before=data_;
+        expireData(nowMs);
+        const bool lostSignal=(before.hasSummary && !data_.hasSummary) ||
+            (before.hasStatus && !data_.hasStatus) || (before.hasCellExtremes && !data_.hasCellExtremes);
+        if(lostSignal) appendSample(true);
+        displayDirty_=true;
+        if(before.hasSummary!=data_.hasSummary || before.hasStatus!=data_.hasStatus ||
+           before.hasCellExtremes!=data_.hasCellExtremes || before.hasTempExtremes!=data_.hasTempExtremes ||
+           before.cells!=data_.cells || before.temperatures!=data_.temperatures) {
+            graphsDirty_=liveDataDirty_=true;
+        }
+    }
     // Expire samples even if reception stops or the waveform is paused.
     const double cutoff=QDateTime::currentMSecsSinceEpoch()/1000.0-7200.0;
     int expired=0;
@@ -1487,6 +1627,14 @@ void DashboardWindow::refreshUi() {
         sum+=data_.cells[i];++count;
     }
     const double avg=count?sum/count:0;
+    const bool comparable=count==24 && telemetry_.comparable(nowMs) && data_.hasSummary;
+    const double diff=qAbs(sum-data_.packVoltage);
+    balance_->setText(QStringLiteral("有效 %1 / %2   ·   总压 %3 V   ·   单体合计 %4 V   ·   偏差 %5   ·   %6")
+        .arg(count).arg(data_.hasSummary?QString::number(data_.cellCount):"--")
+        .arg(data_.hasSummary?n(data_.packVoltage,1):"--",count==24?n(sum,3):"--",
+             comparable?n(diff,3)+" V":"--",!comparable?"等待同步的 24 节数据":
+             qRound(diff*1000)<=100?"一致（偏差 ≤ 0.1 V）":"偏差超过 0.1 V，请核对"));
+    balance_->setStyleSheet(comparable && qRound(diff*1000)>100?"color:#f5be43":"");
 
     // Reference pack specification is 24 x 3.2 V; not a BMS-reported nominal voltage.
     const QString nominalText=QStringLiteral("标称 76.8V (24×3.2V) · 均值 %1")
@@ -1539,9 +1687,7 @@ void DashboardWindow::refreshUi() {
     // Clearly distinguish BMS-reported faults from local threshold warnings.
     // The levels below originate from FID05, not from UI alarm settings.
     int severe=0;
-    for(const QString &fault:data_.faults) {
-        if(fault.contains(QStringLiteral("（3级）")))++severe;
-    }
+    for(int level:data_.levels) if(level==3) ++severe;
     overviewNotes_[4]->setText(data_.hasFaultFrame
         ?QStringLiteral("BMS 上报：三级故障 %1 项 / 当前故障 %2 项").arg(severe).arg(data_.faults.size())
         :QStringLiteral("BMS 上报：三级故障 -- / 当前故障 --"));
@@ -1556,15 +1702,15 @@ void DashboardWindow::refreshUi() {
     const QString deltaThreshold=QString::number(deltaVoltage_->value(),'f',0);
     overviewNotes_[5]->setText(data_.hasCellExtremes
         ?QStringLiteral("%1 V (最高) - %2 V (最低) · 阈值 %3mV")
-            .arg(n(data_.maxCellVoltage,2)).arg(n(data_.minCellVoltage,2))
+            .arg(n(data_.maxCellVoltage,3)).arg(n(data_.minCellVoltage,3))
             .arg(deltaThreshold)
           +(deltaAlarm?QStringLiteral(" · 本地压差告警"):QString())
         :QStringLiteral("最高 -- / 最低 -- · 阈值 %1mV").arg(deltaThreshold));
     overviewNotes_[5]->setStyleSheet(
         deltaAlarm?"color:#ed645d;font-size:11px;":"color:#b977ff;font-size:11px;");
     const bool cellExt=data_.hasCellExtremes;
-    const QStringList cv={cellExt?n(data_.maxCellVoltage,3)+QStringLiteral(" V"):QStringLiteral("--"),
-        cellExt?n(data_.minCellVoltage,3)+QStringLiteral(" V"):QStringLiteral("--"),
+    const QStringList cv={cellExt?n(data_.maxCellVoltage,3)+" V\n"+location(data_.maxCellModule,data_.maxCellIndex):QStringLiteral("--"),
+        cellExt?n(data_.minCellVoltage,3)+" V\n"+location(data_.minCellModule,data_.minCellIndex):QStringLiteral("--"),
         count?n(avg,3)+QStringLiteral(" V"):QStringLiteral("--"),
         cellExt?n((data_.maxCellVoltage-data_.minCellVoltage)*1000,1)+QStringLiteral(" mV"):QStringLiteral("--")};
     for(int i=0;i<cellValues_.size();++i)cellValues_[i]->setText(cv[i]);
@@ -1572,13 +1718,25 @@ void DashboardWindow::refreshUi() {
     for(int i=0;i<numCells;++i){
         double v=data_.cells[i];bool valid=data_.hasSummary && i<data_.cellCount && v>=0;
         bool alarm=valid&&(v*1000>highVoltage_->value()||v*1000<lowVoltage_->value());
+        const bool lowest=valid && cellExt && v==data_.minCellVoltage;
+        const bool highest=valid && cellExt && v==data_.maxCellVoltage;
+        QStringList notes;
+        if(!valid) notes<<"未收到或已超时";
+        if(lowest) notes<<"最低电压";
+        if(highest) notes<<"最高电压";
+        if(alarm) notes<<"本地阈值告警";
+        const bool associated=lowest && data_.hasFaultFrame && data_.levels[cellUnderVoltage]>0;
+        if(associated) notes<<"BMS 报单体欠压（未指定故障位置）";
+        if(valid && !data_.hasFaultFrame) notes<<"BMS 故障状态未知";
+        if(notes.isEmpty()) notes<<"本地阈值内";
+        alarm|=associated;
         QStringList row={QString("#%1").arg(i+1,3,10,QChar('0')),
             valid?n(v,3):QStringLiteral("--"),
             valid&&count?n((v-avg)*1000,1):QStringLiteral("--"),
-            !valid?QStringLiteral("未收到"):alarm?QStringLiteral("本地阈值告警"):QStringLiteral("正常")};
+            notes.join(" · ")};
         for(int j=0;j<row.size();++j){
             auto *item=cellTable_->item(i,j);if(!item){item=new QTableWidgetItem;cellTable_->setItem(i,j,item);}
-            item->setText(row[j]);item->setForeground(alarm?red:QColor("#c5d8ed"));
+            item->setText(row[j]);item->setToolTip(row[j]);item->setForeground(alarm?red:QColor("#c5d8ed"));
         }
     }
     double tempSum=0;int tempSamples=0,maxT=-999,minT=999;
@@ -1587,8 +1745,8 @@ void DashboardWindow::refreshUi() {
     }
     const double tempAvg=tempSamples?tempSum/tempSamples:0;
     const QStringList tv={
-        data_.hasTempExtremes?QString::number(data_.maxTemperature)+QStringLiteral(" °C"):QStringLiteral("--"),
-        data_.hasTempExtremes?QString::number(data_.minTemperature)+QStringLiteral(" °C"):QStringLiteral("--"),
+        data_.hasTempExtremes?QString::number(data_.maxTemperature)+" °C\n"+location(data_.maxTempModule,data_.maxTempIndex):QStringLiteral("--"),
+        data_.hasTempExtremes?QString::number(data_.minTemperature)+" °C\n"+location(data_.minTempModule,data_.minTempIndex):QStringLiteral("--"),
         tempSamples?n(tempAvg,1)+QStringLiteral(" °C"):QStringLiteral("--"),
         data_.hasTempExtremes?QString::number(data_.maxTemperature-data_.minTemperature)+QStringLiteral(" °C"):QStringLiteral("--")
     };
@@ -1600,24 +1758,21 @@ void DashboardWindow::refreshUi() {
         QStringList row={QString("#%1").arg(i+1,2,10,QChar('0')),
             valid?QString::number(t):QStringLiteral("--"),
             valid?n(t-tempAvg,1):QStringLiteral("--"),
-            !valid?QStringLiteral("未收到"):alarm?QStringLiteral("本地阈值告警"):QStringLiteral("正常")};
+            !valid?QStringLiteral("未收到或已超时"):alarm?QStringLiteral("本地阈值告警"):QStringLiteral("正常")};
         for(int j=0;j<row.size();++j) {
             auto *item=temperatureTable_->item(i,j);
             if(!item){item=new QTableWidgetItem;temperatureTable_->setItem(i,j,item);}
-            item->setText(row[j]);item->setForeground(alarm?red:QColor("#c5d8ed"));
+            item->setText(row[j]);item->setToolTip(row[j]);item->setForeground(alarm?red:QColor("#c5d8ed"));
         }
     }
     updateFaults();updateGraphs();
-    if(recordingValues_.size()==4) {
-        recordingValues_[0]->setText(recording_?QStringLiteral("录制中"):QStringLiteral("已停止"));
-        recordingValues_[1]->setText(QString::number(recordedCount_)+QStringLiteral(" 帧"));
-        recordingValues_[2]->setText(n(captured_.size()*100.0/1024.0,1)+QStringLiteral(" KB"));
-        recordingValues_[3]->setText(QString::number(captured_.size())+QStringLiteral(" 帧"));
-    }
 }
 void DashboardWindow::exportTable(QTableWidget *source,const QString &name) {
     const QString path=QFileDialog::getSaveFileName(this,QStringLiteral("导出 CSV"),name,QStringLiteral("CSV (*.csv)"));
     if(path.isEmpty())return;
+    if(!recordingPath_.isEmpty() && QFileInfo(path)==QFileInfo(recordingPath_)) {
+        QMessageBox::warning(this,"导出失败","请另选文件名，保留完整录制文件。");return;
+    }
     QFile f(path);
     if(!f.open(QIODevice::WriteOnly|QIODevice::Text)){
         QMessageBox::warning(this,QStringLiteral("导出失败"),f.errorString());return;
@@ -1636,35 +1791,43 @@ void DashboardWindow::exportTable(QTableWidget *source,const QString &name) {
         out<<'\n';
     }
 }
+void DashboardWindow::stopRecording() {
+    if(!recording_)return;
+    recording_=false;
+    recordingDuration_=clock_.elapsed()-recordingStart_;
+    writer_.finish();
+    recordButton_->setEnabled(true);
+    stopRecordButton_->setEnabled(false);
+    recordState_->setText(writer_.error().isEmpty()?"● 已停止":"● 写入失败，文件可能不完整");
+    if(!writer_.error().isEmpty()) {
+        recordDetail_->setText(writer_.error()+" · "+recordingPath_);
+        QMessageBox::warning(this,"录制失败",writer_.error()+"，请检查文件。");
+    }
+}
+void DashboardWindow::refreshRecording() {
+    if(recording_ && !writer_.error().isEmpty()) stopRecording();
+    if(recordingValues_.size()!=4)return;
+    const auto seconds=(recording_?clock_.elapsed()-recordingStart_:recordingDuration_)/1000;
+    recordingValues_[0]->setText(QString("%1:%2:%3").arg(seconds/3600,2,10,QChar('0'))
+        .arg(seconds/60%60,2,10,QChar('0')).arg(seconds%60,2,10,QChar('0')));
+    recordingValues_[1]->setText(QString::number(recordedCount_)+" 帧");
+    recordingValues_[2]->setText(n(writer_.bytes()/1024.,1)+" KB");
+    recordingValues_[3]->setText(QString::number(captured_.size())+" 帧");
+}
 void DashboardWindow::exportFrames() {
     if(captured_.isEmpty()) {
-        QMessageBox::information(this,QStringLiteral("没有可导出的数据"),
-                                 QStringLiteral("请先开始录制并接收 CAN 报文。"));
-        return;
+        QMessageBox::information(this,"没有数据","请先录制 CAN 报文。");return;
     }
-    const QString path=QFileDialog::getSaveFileName(
-        this,QStringLiteral("导出全部录制缓冲"),QStringLiteral("bms_can_log.csv"),
-        QStringLiteral("CSV (*.csv)"));
+    const auto path=QFileDialog::getSaveFileName(this,"导出最近缓冲","bms_recent.csv","CSV (*.csv)");
     if(path.isEmpty())return;
-    QFile file(path);
-    if(!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QMessageBox::warning(this,QStringLiteral("导出失败"),file.errorString());
-        return;
+    if(!recordingPath_.isEmpty() && QFileInfo(path)==QFileInfo(recordingPath_)) {
+        QMessageBox::warning(this,"导出失败","请另选文件名，保留完整录制文件。");return;
     }
-    QTextStream out(&file);
-    out.setEncoding(QStringConverter::Utf8);
-    const auto quote=[](QString value) {
-        value.replace(QStringLiteral("\""),QStringLiteral("\"\""));
-        return QStringLiteral("\"")+value+QStringLiteral("\"");
-    };
-    out << QStringLiteral("时间戳,方向,CAN ID,DATA[0..7],解析\n");
-    for(const QStringList &record:captured_) {
-        for(int c=0;c<record.size();++c) {
-            if(c)out<<',';
-            out<<quote(record[c]);
-        }
-        out<<'\n';
+    QSaveFile file(path);
+    if(!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this,"导出失败",file.errorString());return;
     }
-    if(out.status()!=QTextStream::Ok)
-        QMessageBox::warning(this,QStringLiteral("导出失败"),QStringLiteral("写入 CSV 时出现错误。"));
+    file.write(csvLine(logColumns));
+    for(const auto &row:captured_) file.write(csvLine(row));
+    if(!file.commit()) QMessageBox::warning(this,"导出失败",file.errorString());
 }

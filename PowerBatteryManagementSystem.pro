@@ -15,6 +15,8 @@ SOURCES += \
 HEADERS += \
     src/dashboardwindow.h \
     src/bmslogo.h \
+    src/telemetry.h \
+    src/csvwriter.h \
     src/bmsprotocol.h \
     src/canadapter.h \
     thirdparty/qcustomplot/qcustomplot.h

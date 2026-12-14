@@ -7,10 +7,10 @@ quint16 BmsProtocol::be16(const QByteArray &d, int at)
 
 bool BmsProtocol::parse(const CanFrame &f)
 {
-    if (!f.extended || f.data.size() != 8 || (f.id & 0xFF00FFFFu) != 0x02008100u)
+    const int fid=tkbFid(f.id,f.extended,f.remote,int(f.data.size()));
+    if (fid<0)
         return false;
     const auto b = [&](int i) { return int(quint8(f.data.at(i))); };
-    const int fid = int((f.id >> 16) & 0xFF);
     switch (fid) {
     case 0x01:
         state_.cellCount = qBound(0, b(0), 192);
@@ -47,17 +47,11 @@ bool BmsProtocol::parse(const CanFrame &f)
         state_.hasTempExtremes = true;
         break;
     case 0x05: {
-        struct FaultField { int byte; int shift; const char *name; };
-        static const FaultField fields[] = {
-            {0,0,"电源过压"}, {0,2,"电源欠压"}, {0,4,"绝缘检测模块通讯故障"},
-            {0,6,"绝缘电阻过低"}, {2,2,"单体过压"}, {2,4,"单体欠压"},
-            {2,6,"总压过高"}, {3,0,"总压过低"}, {3,4,"高温"},
-            {3,6,"低温"}, {4,0,"充电过流"}, {4,2,"放电过流"},
-            {4,4,"SOC过低"}
-        };
         state_.faults.clear();
-        for (const auto &field : fields) {
-            const int level = (b(field.byte) >> field.shift) & 0x03;
+        for (int i=0;i<faultCount;++i) {
+            const auto &field=faultFields[i];
+            const int level=field.level(b(field.byte));
+            state_.levels[i]=level;
             if (level)
                 state_.faults << QStringLiteral("%1（%2级）")
                     .arg(QString::fromUtf8(field.name)).arg(level);

@@ -4,6 +4,9 @@
 #endif
 #include "bmsprotocol.h"
 #include "canadapter.h"
+#include "telemetry.h"
+#include "csvwriter.h"
+#include <QHash>
 #include <QMainWindow>
 #include <QElapsedTimer>
 #include <QVector>
@@ -47,8 +50,22 @@ private:
     void demoTick();
     void consumeFrames(const QVector<CanFrame> &frames);
     void refreshUi();
-    void addFrame(quint32 id, const QByteArray &data, const QString &direction);
-    void appendSample();
+    void addFrame(const CanFrame &frame, const QString &direction);
+    void resetSession();
+    void expireData(qint64 now);
+    void trackFaults(qint64 now, const QString &stamp);
+    void stopRecording();
+    void refreshRecording();
+    CsvWriter writer_;
+    QString recordingPath_;
+    qint64 recordingStart_=0, recordingDuration_=0;
+    Telemetry telemetry_;
+    std::array<FaultHistory,faultCount> history_{};
+    QHash<quint32,qint64> previous_;
+    QLabel *faultSummary_=nullptr, *balance_=nullptr;
+    QTableWidget *events_=nullptr;
+    bool faultStale_=false;
+    void appendSample(bool force=false);
     void updateGraphs();
     void exportTable(QTableWidget *source, const QString &name);
     void exportFrames();
@@ -68,7 +85,7 @@ private:
     int demoStep_ = 0;
     quint64 receiveCount_ = 0;
     int recordedCount_ = 0;
-    qint64 lastReceiveMs_ = -1;
+    quint64 sequence_=0;
     int maxFrames_ = 2000;
     QVector<QStringList> captured_;
     QVector<QStringList> pendingMonitorRows_;

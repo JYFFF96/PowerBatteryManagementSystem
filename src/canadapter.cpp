@@ -1,4 +1,6 @@
 #include "canadapter.h"
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QDir>
 #include <cstring>
@@ -72,6 +74,7 @@ bool CanAdapter::open(int deviceType, int deviceIndex, int channel, int baudKbps
         if (error) *error = QStringLiteral("CAN 初始化或启动失败，请检查通道与波特率");
         return false;
     }
+    ++session_;
     opened_ = true;
     stopped_ = false;
     start();
@@ -121,6 +124,9 @@ void CanAdapter::run()
         const quint32 count = receiveFn_(deviceType_, deviceIndex_, channel_, buffer, 256, 0);
         if (count > 0 && count <= 256) {
             QVector<CanFrame> frames;
+            QElapsedTimer arrival;
+            arrival.start();
+            const auto wall=QDateTime::currentMSecsSinceEpoch();
             frames.reserve(int(count));
             for (quint32 i = 0; i < count; ++i) {
                 const CanObject &v = buffer[i];
@@ -128,6 +134,11 @@ void CanAdapter::run()
                     continue;
                 CanFrame f;
                 f.id = v.id;
+                f.session=session_;
+                f.dlc=v.dataLen;
+                f.wallMs=wall;
+                f.receivedMs=arrival.msecsSinceReference();
+                if (v.timeFlag==1) f.hardwareTick=v.timestamp;
                 f.extended = v.externFlag == 1;
                 f.remote = v.remoteFlag == 1;
                 f.data = f.remote ? QByteArray()

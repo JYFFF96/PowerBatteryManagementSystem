@@ -12,6 +12,7 @@ public:
     bool open(int deviceType, int deviceIndex, int channel, int baudKbps, QString *error);
     void close();
     bool send(const CanFrame &frame, QString *error);
+    quint64 session() const { return session_; }
     bool connected() const { return opened_; }
 signals:
     void framesReceived(const QVector<CanFrame> &frames);
@@ -43,6 +44,7 @@ private:
 #endif
     QLibrary library_;
     std::atomic_bool stopped_{true};
+    quint64 session_=0;
     bool opened_ = false;
     quint32 deviceType_ = 4, deviceIndex_ = 0, channel_ = 0;
 };

@@ -12,6 +12,8 @@ qt_add_executable(PowerBatteryManagementSystem
     src/dashboardwindow.h
     src/bmslogo.h
     src/dashboardwindow.cpp
+    src/telemetry.h
+    src/csvwriter.h
     src/bmsprotocol.h
     src/bmsprotocol.cpp
     src/canadapter.h

@@ -1,4 +1,5 @@
 #pragma once
+#include "telemetry.h"
 #include <QByteArray>
 #include <QMetaType>
 #include <QString>
@@ -11,6 +12,9 @@ struct CanFrame {
     QByteArray data;
     bool extended = false;
     bool remote = false;
+    int dlc = -1;
+    qint64 receivedMs = -1, wallMs = 0, hardwareTick = -1;
+    quint64 session = 0;
 };
 Q_DECLARE_METATYPE(CanFrame)
 Q_DECLARE_METATYPE(QVector<CanFrame>)
@@ -26,6 +30,7 @@ struct BmsState {
     QVector<double> cells = QVector<double>(192, -1.0);
     QVector<int> temperatures = QVector<int>(64, -999);
     QStringList faults;
+    QVector<int> levels = QVector<int>(faultCount,0);
     bool hasSummary = false, hasStatus = false, hasCellExtremes = false;
     bool hasTempExtremes = false, hasFaultFrame = false;
 };
