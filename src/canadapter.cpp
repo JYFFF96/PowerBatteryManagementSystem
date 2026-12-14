@@ -13,6 +13,17 @@ CanAdapter::~CanAdapter() { close(); }
 bool CanAdapter::open(int deviceType, int deviceIndex, int channel, int baudKbps, QString *error)
 {
     close();
+    // ZLG ControlCAN device type 3: USBCAN-I/I+ (one channel).
+    // Device type 4: USBCAN-II/II+ (two channels).
+    if (deviceType != 3 && deviceType != 4) {
+        if (error) *error = QStringLiteral("不支持的 CAN 适配器类型");
+        return false;
+    }
+    if (deviceIndex < 0 || deviceIndex > 2 ||
+        channel < 0 || channel >= (deviceType == 3 ? 1 : 2)) {
+        if (error) *error = QStringLiteral("设备编号或 CAN 通道超出当前适配器范围");
+        return false;
+    }
 #ifndef Q_OS_WIN
     if (error) *error = QStringLiteral("ControlCAN.dll 仅支持 Windows");
     return false;
