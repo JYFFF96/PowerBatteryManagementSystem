@@ -39,26 +39,10 @@ set_target_properties(PowerBatteryManagementSystem PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/output"
 )
 
-# Prefer the vendor x64 ControlCAN SDK when prepared using the helper script.
-# The shim ControlCAN.dll needs its matching kerneldlls/ backend at runtime.
-if(WIN32)
-    set(CONTROLCAN_X64_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libs/ControlCANx64")
-    set(CONTROLCAN_X64_DLL "${CONTROLCAN_X64_DIR}/ControlCAN.dll")
-    if(EXISTS "${CONTROLCAN_X64_DLL}")
-        add_custom_command(TARGET PowerBatteryManagementSystem POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${CONTROLCAN_X64_DLL}" "$<TARGET_FILE_DIR:PowerBatteryManagementSystem>/ControlCAN.dll"
-            COMMENT "Copy vendor ControlCAN x64 runtime")
-        if(EXISTS "${CONTROLCAN_X64_DIR}/kerneldlls")
-            add_custom_command(TARGET PowerBatteryManagementSystem POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                    "${CONTROLCAN_X64_DIR}/kerneldlls"
-                    "$<TARGET_FILE_DIR:PowerBatteryManagementSystem>/kerneldlls")
-        endif()
-    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/ControlCAN.dll")
-        add_custom_command(TARGET PowerBatteryManagementSystem POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/libs/ControlCAN.dll"
-                "$<TARGET_FILE_DIR:PowerBatteryManagementSystem>/ControlCAN.dll")
-    endif()
+# Copy the project's existing USBCAN-II DLL beside the executable.
+if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/ControlCAN.dll")
+    add_custom_command(TARGET PowerBatteryManagementSystem POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/libs/ControlCAN.dll"
+            "$<TARGET_FILE_DIR:PowerBatteryManagementSystem>/ControlCAN.dll")
 endif()
