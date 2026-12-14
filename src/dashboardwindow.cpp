@@ -415,7 +415,9 @@ void DashboardWindow::setupUi() {
     hl->addWidget(label(QStringLiteral("v1.0 · TKB BMS CAN 协议"),"muted"));
     hl->addStretch();
     hl->addWidget(label(QStringLiteral("适配器"),"muted"));
-    adapterBox_=new QComboBox; adapterBox_->addItem(QStringLiteral("USBCAN-II"),4);
+    adapterBox_=new QComboBox;
+    adapterBox_->addItem(QStringLiteral("USBCAN-II"),4);
+    adapterBox_->addItem(QStringLiteral("USBCAN-I"),3);
     adapterBox_->setMinimumWidth(146);hl->addWidget(adapterBox_);
     hl->addWidget(label(QStringLiteral("设备"),"muted"));
     deviceIndex_=new QComboBox;
@@ -428,6 +430,24 @@ void DashboardWindow::setupUi() {
     channelBox_->addItem(QStringLiteral("CAN 2"),1);
     channelBox_->setCurrentIndex(0);
     channelBox_->setMinimumWidth(100);hl->addWidget(channelBox_);
+    // USBCAN-I is a single-channel device. UI labels start at CAN 1, while
+    // ControlCAN uses CANIndex=0 for that channel.
+    const auto syncCanChannels=[this] {
+        const bool singleChannel=adapterBox_->currentData().toInt()==3;
+        if(singleChannel) {
+            channelBox_->setCurrentIndex(0);
+            if(channelBox_->count()>1)
+                channelBox_->removeItem(1);
+        } else if(channelBox_->count()<2) {
+            channelBox_->addItem(QStringLiteral("CAN 2"),1);
+        }
+        channelBox_->setToolTip(singleChannel
+            ?QStringLiteral("USBCAN-I 只有一路 CAN：CAN 1（驱动通道 0）")
+            :QStringLiteral("USBCAN-II 提供 CAN 1 / CAN 2 两路通道"));
+    };
+    connect(adapterBox_,qOverload<int>(&QComboBox::currentIndexChanged),
+            this,[syncCanChannels](int){syncCanChannels();});
+    syncCanChannels();
     hl->addWidget(label(QStringLiteral("波特率"),"muted"));
     baudBox_=new QComboBox;
     baudBox_->addItem(QStringLiteral("250 kbps"),250);
