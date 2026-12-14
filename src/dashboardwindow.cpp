@@ -1107,7 +1107,7 @@ QWidget *DashboardWindow::createSettings() {
     // Simulation uses the reference battery specification as well.
     cellCount_=new QSpinBox(w);cellCount_->setRange(24,24);cellCount_->setValue(24);cellCount_->hide();
     tempCount_=new QSpinBox(w);tempCount_->setRange(4,4);tempCount_->setValue(4);tempCount_->hide();
-    right->addWidget(panel(QStringLiteral("电池参数（磷酸铁锂 LiFePO4 · 固定）"),battery));
+    right->addWidget(panel(QStringLiteral("电池参数（额定参数固定 · 温度路数来自 BMS）"),battery));
 
     auto *sampling=new QWidget;
     auto *sf=new QFormLayout(sampling);
