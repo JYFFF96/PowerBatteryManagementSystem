@@ -63,3 +63,21 @@ Windows 需要将本人 `mmWaveRadar/libs/ControlCAN.dll` 复制至生成的 EXE
 - 固定电池参数：24 节单体、4 路温感、额定总压 76.8V、参考单体内阻 2.0mΩ、额定容量 50Ah。只作为此版本项目的设备配置显示，不作为 CAN 报文解析值。演示模式按 24 节、4 路生成数据，实时总览温度柱状图仍预留 24 个位置，未收到数据留空。
 - 本地告警默认值：单体过压 3650mV、欠压 2750mV、压差 120mV、高温 55°C、低温 -30°C、充电过流 300A、放电过流 500A。这些值可以通过“保存配置”写入 QSettings，恢复默认可以复原。
 - 压差采用已收到的最高与最低单体电压差；充/放电过流根据状态字段区分充电与放电并使用协议中当前按无符号解析的电流幅值。超过阈值时在实时总览显示红色本地告警提示；不更改 BMS 原始故障状态，也不向 BMS 下发保护参数。
+
+## USBCAN-I 单通道适配器（2026-12-14）
+
+根据用户提供的 `ControlCAN_demo.zip` 内 `ControlCAN二次开发库/ControlCANx64/ControlCAN.h` 和《CAN 测试软件与接口函数使用手册》V3.11：
+
+- `USBCAN-I/I+`：`VCI_USBCAN1 = 3`，设备号 0/1/2，**仅 CAN 1（驱动 CANIndex=0）**。
+- `USBCAN-II/II+`：`VCI_USBCAN2 = 4`，设备号 0/1/2，可选 CAN 1/CAN 2（驱动 CANIndex=0/1）。
+- 顶部切换适配器时，下拉列表自动调整通道；断开设备后方可切换。两种适配器继续沿用 250/500 kbps 及现有 `VCI_*` 收发逻辑，CAN 数据解码保持不变。
+
+**安装厂商 x64 DLL（Qt MSVC 64 位）**：将本次提供的 `ControlCAN_demo.zip` 放到仓库根目录，使用 Windows PowerShell 在仓库根目录执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install_controlcan_x64.ps1 -Archive .\ControlCAN_demo.zip
+```
+
+此脚本会从压缩包的 `ControlCANx64` 中提取 `ControlCAN.dll` 与整个 `kerneldlls` 目录到 `libs/ControlCANx64/`。**不要仅复制 `ControlCAN.dll`，该 SDK 运行时还依赖匹配的 `kerneldlls/USBCAN.dll` 等文件**。qmake 重新运行并编译后，会优先复制这套厂商 x64 DLL 到 `output/ControlCAN.dll`、`output/kerneldlls/`；如果未准备 SDK，构建仍回退现有 `libs/ControlCAN.dll`（兼容先前 USBCAN-II 运行方式）。CMake 构建同样支持这套复制逻辑。
+
+脚本只安装开发库文件，**不会安装 Windows USB 设备驱动**。设备仍需要正确的驱动、供电、匹配波特率、CAN_H/CAN_L 接线和总线终端电阻；暂未实机验证。切换不同版本 DLL 后建议清理输出目录中旧的 `ControlCAN.dll` 和 `kerneldlls` 再重建，避免混用旧依赖。
