@@ -14,3 +14,7 @@ CMakeCache.txt
 *.pdb
 *.ilk
 *.log
+
+# Locally installed vendor ControlCAN x64 SDK from uploaded archive.
+libs/ControlCANx64/
+ControlCAN_demo.zip
