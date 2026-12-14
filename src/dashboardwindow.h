@@ -104,7 +104,8 @@ private:
     QVector<QLabel *> overviewNotes_;
     QLabel *cellBarRemark_ = nullptr;
     QLabel *tempBarRemark_ = nullptr;
-    QVector<QLabel *> cellValues_;
+    QVector<QLabel *> cellValues_, cellNotes_;
+    QWidget *deltaCard_ = nullptr;
     QVector<QLabel *> faultCounts_;
     QVector<QLabel *> recordingValues_;
     QVector<QLabel *> temperatureValues_;

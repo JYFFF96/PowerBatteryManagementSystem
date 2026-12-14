@@ -689,13 +689,26 @@ QWidget *DashboardWindow::createOverview() {
 QWidget *DashboardWindow::createCells() {
     auto *w=new QWidget;auto *l=vertical(w,14);
     auto *row=new QHBoxLayout;
-    const QStringList titles={QStringLiteral("最高单体电压"),QStringLiteral("最低单体电压"),
-        QStringLiteral("平均单体电压"),QStringLiteral("压差 ΔV")};
+    row->setSpacing(12);
+    const QStringList titles={"最高电压","最低电压","平均电压","压差 ΔV"};
+    const QStringList roles={"metricRed","metricPurple","metricBlue","metricYellow"};
     for(int i=0;i<4;++i) {
-        auto *card=new QFrame;card->setObjectName("panel");
-        auto *cl=vertical(card);cl->addWidget(label(titles[i],"muted"));
-        auto *v=label("--",i==0?"metricRed":i==1?"metricPurple":i==3?"metricYellow":"metricBlue");
-        cellValues_<<v;cl->addWidget(v);row->addWidget(card,1);
+        auto *card=new QFrame;
+        card->setObjectName("panel");
+        if(i==3) deltaCard_=card;
+        auto *cl=vertical(card,14);
+        cl->setSpacing(3);
+        cl->addWidget(label(titles[i],"muted"));
+        auto *value=label("--",roles[i]);
+        value->setStyleSheet("font-family:Consolas,monospace;font-size:23px;font-weight:600;");
+        auto *note=label("--","muted");
+        note->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        note->setWordWrap(true);
+        cellValues_<<value;
+        cellNotes_<<note;
+        cl->addWidget(value);
+        cl->addWidget(note);
+        row->addWidget(card,1);
     }
     l->addLayout(row);
     auto *g=new GraphWidget(true);graphs_<<g;
@@ -1706,7 +1719,7 @@ void DashboardWindow::refreshUi() {
         ?n((data_.maxCellVoltage-data_.minCellVoltage)*1000,2)
         :QStringLiteral("--"));
     const double deltaMv=data_.hasCellExtremes
-        ?(data_.maxCellVoltage-data_.minCellVoltage)*1000.0:0.0;
+        ?qRound((data_.maxCellVoltage-data_.minCellVoltage)*1000.0):0.0;
     const bool deltaAlarm=data_.hasCellExtremes && deltaMv>deltaVoltage_->value();
     const QString deltaThreshold=QString::number(deltaVoltage_->value(),'f',0);
     overviewNotes_[5]->setText(data_.hasCellExtremes
@@ -1718,11 +1731,22 @@ void DashboardWindow::refreshUi() {
     overviewNotes_[5]->setStyleSheet(
         deltaAlarm?"color:#ed645d;font-size:11px;":"color:#b977ff;font-size:11px;");
     const bool cellExt=data_.hasCellExtremes;
-    const QStringList cv={cellExt?n(data_.maxCellVoltage,3)+" V\n"+location(data_.maxCellModule,data_.maxCellIndex):QStringLiteral("--"),
-        cellExt?n(data_.minCellVoltage,3)+" V\n"+location(data_.minCellModule,data_.minCellIndex):QStringLiteral("--"),
-        count?n(avg,3)+QStringLiteral(" V"):QStringLiteral("--"),
-        cellExt?n((data_.maxCellVoltage-data_.minCellVoltage)*1000,1)+QStringLiteral(" mV"):QStringLiteral("--")};
-    for(int i=0;i<cellValues_.size();++i)cellValues_[i]->setText(cv[i]);
+    cellValues_[0]->setText(cellExt?n(data_.maxCellVoltage,2)+" V":"--");
+    cellValues_[1]->setText(cellExt?n(data_.minCellVoltage,2)+" V":"--");
+    cellValues_[2]->setText(count?n(avg,2)+" V":"--");
+    cellValues_[3]->setText(cellExt?n(deltaMv,2)+" mV":"--");
+    cellNotes_[0]->setText(cellExt?QString("#%1").arg(data_.maxCellIndex):"--");
+    cellNotes_[1]->setText(cellExt?QString("#%1").arg(data_.minCellIndex):"--");
+    constexpr double nominalCellV=3.20;
+    const int deviation=qRound((avg-nominalCellV)*100);
+    const QString signedOffset=(deviation>0?QStringLiteral("+"):QString())+n(deviation/100.0,2);
+    cellNotes_[2]->setText(count?QStringLiteral("%1 串均值 · 标称 %2V · %3V 偏差")
+        .arg(count).arg(n(nominalCellV,2),signedOffset):QStringLiteral("--"));
+    const QString deltaState=!cellExt?QStringLiteral("等待数据"):
+        deltaAlarm?QStringLiteral("需均衡"):QStringLiteral("阈值内");
+    cellNotes_[3]->setText(QStringLiteral("阈值 %1mV · %2").arg(deltaThreshold,deltaState));
+    const QString border=deltaAlarm?QStringLiteral("QFrame#panel {border:1px solid #f5be43;}"):QString();
+    if(deltaCard_->styleSheet()!=border) deltaCard_->setStyleSheet(border);
     if(cellTable_&&cellTable_->rowCount()!=numCells)cellTable_->setRowCount(numCells);
     for(int i=0;i<numCells;++i){
         double v=data_.cells[i];bool valid=data_.hasSummary && i<data_.cellCount && v>=0;
