@@ -647,7 +647,7 @@ QWidget *DashboardWindow::createOverview() {
         auto *cardLayout=vertical(card,10);
         cardLayout->setSpacing(6);
         auto *header=new QHBoxLayout;
-        header->setSpacing(6);
+        header->setSpacing(i==1?4:6);
         auto *title=label(barTitles[i],"sectionTitle");
         if(i==1) temperatureTitle_=title;
         header->addWidget(title);
@@ -669,7 +669,8 @@ QWidget *DashboardWindow::createOverview() {
         if(i==0)cellBarRemark_=remark;
         else {
             tempBarRemark_=remark;
-            remark->setWordWrap(true);
+            remark->setWordWrap(false);
+            remark->setSizePolicy(QSizePolicy::Minimum,QSizePolicy::Fixed);
             remark->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         }
         remark->setStyleSheet("font-size:10px;color:#71839c;");
