@@ -124,7 +124,7 @@ private:
     QComboBox *baudBox_ = nullptr;
     QComboBox *deviceIndex_ = nullptr;
     QSpinBox *cellCount_ = nullptr;
-    QSpinBox *tempCount_ = nullptr;
+    QLabel *temperatureTitle_ = nullptr;
     QLineEdit *liveTemperatureCount_ = nullptr;
     QSpinBox *recordLimit_ = nullptr;
     QDoubleSpinBox *highVoltage_ = nullptr;

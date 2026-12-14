@@ -44,6 +44,10 @@
 #include <cmath>
 
 namespace {
+constexpr int defaultProbeCount=12;
+int probeCount(const BmsState &state) {
+    return state.hasSummary ? qBound(0,state.temperatureCount,64) : defaultProbeCount;
+}
 const QColor blue("#5ab5ff"), yellow("#f5be43"), purple("#b977ff"), green("#53c98c"), red("#ed645d");
 QLabel *label(const QString &value = {}, const QString &role = {}) {
     auto *w = new QLabel(value);
@@ -636,7 +640,7 @@ QWidget *DashboardWindow::createOverview() {
     auto *bottom=new QHBoxLayout;
     bottom->setSpacing(12);
     const QStringList barTitles={QStringLiteral("单体电压分布 · 24节"),
-                                 QStringLiteral("温度分布 · 24路")};
+                                 QStringLiteral("温度分布")};
     for(int i=0;i<2;++i) {
         auto *card=new QFrame;
         card->setObjectName("panel");
@@ -644,7 +648,9 @@ QWidget *DashboardWindow::createOverview() {
         cardLayout->setSpacing(6);
         auto *header=new QHBoxLayout;
         header->setSpacing(6);
-        header->addWidget(label(barTitles[i],"sectionTitle"));
+        auto *title=label(barTitles[i],"sectionTitle");
+        if(i==1) temperatureTitle_=title;
+        header->addWidget(title);
         header->addStretch();
         const QStringList legends={QStringLiteral("最低"),QStringLiteral("最高"),QStringLiteral("正常")};
         const QColor colors[]={purple,red,blue};
@@ -715,7 +721,7 @@ QWidget *DashboardWindow::createTemperatures() {
     l->addLayout(row);
     auto *g=new GraphWidget(true);graphs_<<g;
     g->setBarValueDecimals(0);
-    l->addWidget(panel(QStringLiteral("温度分布 · 协议 FID 0x46～0x4D（厂家待确认）"),g),2);
+    l->addWidget(panel(QStringLiteral("温度分布"),g),2);
     temperatureTable_=table({QStringLiteral("编号"),QStringLiteral("温度(°C)"),QStringLiteral("与平均偏差(°C)"),QStringLiteral("状态")});
     l->addWidget(temperatureTable_,4);return page(w);
 }
@@ -1174,7 +1180,6 @@ QWidget *DashboardWindow::createSettings() {
     batteryField(QStringLiteral("额定容量"),QStringLiteral("50 Ah"));
     // Simulation uses the reference battery specification as well.
     cellCount_=new QSpinBox(w);cellCount_->setRange(24,24);cellCount_->setValue(24);cellCount_->hide();
-    tempCount_=new QSpinBox(w);tempCount_->setRange(4,4);tempCount_->setValue(4);tempCount_->hide();
     right->addWidget(panel(QStringLiteral("电池参数（额定参数固定 · 温度路数来自 BMS）"),battery));
 
     auto *sampling=new QWidget;
@@ -1211,7 +1216,7 @@ QWidget *DashboardWindow::createSettings() {
         lowTemperature_->setValue(val("lowTemperature",-30));
         chargeOvercurrent_->setValue(val("chargeOvercurrent",300));
         dischargeOvercurrent_->setValue(val("dischargeOvercurrent",500));
-        cellCount_->setValue(24);tempCount_->setValue(4);
+        cellCount_->setValue(24);
         recordLimit_->setValue(int(val("recordLimit",5000)));
         maxFrames_=recordLimit_->value();
         displayDirty_=true;
@@ -1316,7 +1321,7 @@ void DashboardWindow::updateConnectionText() {
 void DashboardWindow::demoTick() {
     if(!demo_)return;
     ++demoStep_;
-    const int count=cellCount_->value(), tempCount=tempCount_->value();
+    const int count=cellCount_->value(), tempCount=defaultProbeCount;
     QVector<int> voltages; int sumMv=0,maxMv=0,minMv=65535,maxIdx=0,minIdx=0;
     for(int i=0;i<count;++i) {
         const int mv=qRound(3200+50*std::sin(demoStep_*0.08+i*0.32)+8*std::cos(i*0.9));
@@ -1519,13 +1524,13 @@ void DashboardWindow::updateGraphs() {
         {QStringLiteral("SOC (%)"),QStringLiteral("SOH (%)")});
     graphs_[2]->setTimeSeries(timestamps_,history({4,5}),{red,blue},
         {QStringLiteral("最高单体电压 (V)"),QStringLiteral("最低单体电压 (V)")});
-    QVector<double> cells(24,-999.0),temp(24,-999.0);
-    // Fixed 24 positions on both charts; never create fake values for missing CAN data.
+    QVector<double> cells(24,-999.0),temp(probeCount(data_),-999.0);
     for(int i=0;i<24;++i) {
         if(data_.hasSummary && i<data_.cellCount && data_.cells[i]>=0)
             cells[i]=data_.cells[i];
-        if(data_.hasSummary && i<data_.temperatureCount &&
-           data_.temperatures[i]!=-999)
+    }
+    for(int i=0;i<temp.size();++i) {
+        if(data_.hasSummary && data_.temperatures[i]!=-999)
             temp[i]=double(data_.temperatures[i]);
     }
     graphs_[3]->setSeries({cells},{blue});
@@ -1609,8 +1614,8 @@ void DashboardWindow::refreshUi() {
     displayDirty_=false;
     const int numCells=24;
     // The BMS FID01 reports the number of fitted temperature probes.
-    // Show only actual probes in the monitoring table; charts retain 24 slots.
-    const int numTemps=data_.hasSummary ? qBound(0,data_.temperatureCount,64) : 0;
+    const int numTemps=probeCount(data_);
+    temperatureTitle_->setText(QStringLiteral("温度分布 · %1路").arg(numTemps));
     if(liveTemperatureCount_)liveTemperatureCount_->setText(data_.hasSummary
         ?QStringLiteral("%1 路").arg(numTemps)
         :QStringLiteral("等待 BMS 报文"));
