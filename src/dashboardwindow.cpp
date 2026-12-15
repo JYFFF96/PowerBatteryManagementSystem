@@ -15,6 +15,7 @@
 #include <limits>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHeaderView>
@@ -726,7 +727,11 @@ QWidget *DashboardWindow::createCells() {
     balance_=label("--","muted");l->addWidget(balance_);
     l->addWidget(panel(QStringLiteral("单体电压分布 · 红色最高 / 紫色最低"),g),2);
     cellTable_=table({QStringLiteral("编号"),QStringLiteral("单体电压(V)"),QStringLiteral("偏差(mV)"),QStringLiteral("状态")});
-    cellTable_->horizontalHeader()->setSectionResizeMode(3,QHeaderView::ResizeToContents);
+    // Reserve space once. Live alarm text must not resize the other columns.
+    cellTable_->horizontalHeader()->setSectionResizeMode(3,QHeaderView::Fixed);
+    cellTable_->setColumnWidth(3,cellTable_->fontMetrics().horizontalAdvance(
+        QStringLiteral("最低电压 · 本地阈值告警 · BMS 报单体欠压（未指定故障位置）"))+28);
+    cellTable_->setWordWrap(false);
     auto *actions=new QWidget;auto *al=new QHBoxLayout(actions);al->setContentsMargins(0,0,0,0);
     al->addWidget(label(QStringLiteral("仅展示已收到的电压数据，未上报显示 --"),"muted"));al->addStretch();
     auto *exp=button(QStringLiteral("导出 CSV"),"primary");al->addWidget(exp);
@@ -1648,10 +1653,17 @@ void DashboardWindow::refreshUi() {
         tempBarRemark_->setText(QStringLiteral("高温 %1°C · 低温 %2°C")
             .arg(n(highTemperature_->value(),0))
             .arg(n(lowTemperature_->value(),0)));
-    double sum=0;int count=0;
+    // FID03 and the cell groups arrive independently. Rank the table's own samples.
+    double sum=0,tableMin=0,tableMax=0;
+    int count=0;
     for(int i=0;i<numCells;++i)if(data_.hasSummary && i<data_.cellCount && data_.cells[i]>=0) {
-        sum+=data_.cells[i];++count;
+        const double voltage=data_.cells[i];
+        if(!count || voltage<tableMin) tableMin=voltage;
+        if(!count || voltage>tableMax) tableMax=voltage;
+        sum+=voltage;
+        ++count;
     }
+    const bool rankCells=count>0 && count==data_.cellCount && tableMin<tableMax;
     const double avg=count?sum/count:0;
     const bool comparable=count==24 && telemetry_.comparable(nowMs) && data_.hasSummary;
     const double diff=qAbs(sum-data_.packVoltage);
@@ -1753,8 +1765,8 @@ void DashboardWindow::refreshUi() {
     for(int i=0;i<numCells;++i){
         double v=data_.cells[i];bool valid=data_.hasSummary && i<data_.cellCount && v>=0;
         bool alarm=valid&&(v*1000>highVoltage_->value()||v*1000<lowVoltage_->value());
-        const bool lowest=valid && cellExt && v==data_.minCellVoltage;
-        const bool highest=valid && cellExt && v==data_.maxCellVoltage;
+        const bool lowest=valid && rankCells && v==tableMin;
+        const bool highest=valid && rankCells && v==tableMax;
         QStringList notes;
         if(!valid) notes<<"未收到或已超时";
         if(lowest) notes<<"最低电压";
@@ -1771,7 +1783,12 @@ void DashboardWindow::refreshUi() {
             notes.join(" · ")};
         for(int j=0;j<row.size();++j){
             auto *item=cellTable_->item(i,j);if(!item){item=new QTableWidgetItem;cellTable_->setItem(i,j,item);}
-            item->setText(row[j]);item->setToolTip(row[j]);item->setForeground(alarm?red:QColor("#c5d8ed"));
+            if(item->text()!=row[j]) {
+                item->setText(row[j]);
+                item->setToolTip(row[j]);
+            }
+            const QColor color=alarm?red:QColor("#c5d8ed");
+            if(item->foreground().color()!=color) item->setForeground(color);
         }
     }
     double tempSum=0;
