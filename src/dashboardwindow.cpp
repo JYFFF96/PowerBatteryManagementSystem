@@ -1686,17 +1686,16 @@ void DashboardWindow::refreshUi() {
              data_.chargeState==2?"#f5be43":"#7a91ad"));
 
     overviewValues_[2]->setText(data_.hasStatus?n(data_.soc,2):QStringLiteral("--"));
-    // Neither estimated range nor vehicle energy consumption is in this protocol.
     overviewNotes_[2]->setText(data_.hasStatus
-        ?QStringLiteral("SOH %1% · 续航约 -- km（未提供）").arg(data_.soh)
-        :QStringLiteral("SOH -- · 续航约 -- km"));
+        ?QStringLiteral("SOH %1%").arg(data_.soh)
+        :QStringLiteral("SOH --"));
     overviewNotes_[2]->setStyleSheet("color:#b977ff;font-size:11px;");
 
     overviewValues_[3]->setText(data_.hasStatus?QString::number(data_.soh):QStringLiteral("--"));
     const QString health=!data_.hasStatus?QStringLiteral("--"):
         data_.soh>=95?QStringLiteral("优秀"):
         data_.soh>=85?QStringLiteral("良好"):QStringLiteral("一般");
-    overviewNotes_[3]->setText(QStringLiteral("%1 · 循环 -- 次（协议未提供）").arg(health));
+    overviewNotes_[3]->setText(health);
     overviewNotes_[3]->setStyleSheet("color:#71839c;font-size:11px;");
 
     // Charge/discharge indication is based on BYTE3 state, not on unsigned current.
