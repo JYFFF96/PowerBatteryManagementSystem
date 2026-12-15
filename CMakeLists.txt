@@ -48,3 +48,8 @@ if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/libs/ControlCAN.dll")
             "${CMAKE_CURRENT_SOURCE_DIR}/libs/ControlCAN.dll"
             "$<TARGET_FILE_DIR:PowerBatteryManagementSystem>/ControlCAN.dll")
 endif()
+
+# Keep an existing runtime configuration across rebuilds.
+if(NOT EXISTS "${CMAKE_BINARY_DIR}/output/config/config.ini")
+    configure_file(config/config.ini "${CMAKE_BINARY_DIR}/output/config/config.ini" COPYONLY)
+endif()

@@ -1,7 +1,4 @@
 #pragma once
-#ifndef ENABLE_SIMULATION_BUTTON
-#define ENABLE_SIMULATION_BUTTON 1
-#endif
 #include "bmsprotocol.h"
 #include "canadapter.h"
 #include "telemetry.h"

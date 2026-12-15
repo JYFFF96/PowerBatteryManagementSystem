@@ -37,3 +37,17 @@ win32 {
         QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$DLL_PATH) $$shell_path($$DESTDIR/ControlCAN.dll) $$escape_expand(\\n)
     }
 }
+
+# Seed config beside the executable without replacing runtime edits.
+DISTFILES += config/config.ini
+CONFIG_OUTPUT = $$DESTDIR
+isEmpty(CONFIG_OUTPUT): CONFIG_OUTPUT = $$OUT_PWD
+INI_DIR = $$shell_quote($$shell_path($$CONFIG_OUTPUT/config))
+INI_SRC = $$shell_quote($$shell_path($$PWD/config/config.ini))
+INI_DST = $$shell_quote($$shell_path($$CONFIG_OUTPUT/config/config.ini))
+win32 {
+    QMAKE_POST_LINK += if not exist $$INI_DIR mkdir $$INI_DIR $$escape_expand(\\n)
+    QMAKE_POST_LINK += if not exist $$INI_DST $$QMAKE_COPY $$INI_SRC $$INI_DST $$escape_expand(\\n)
+} else {
+    QMAKE_POST_LINK += mkdir -p $$INI_DIR && ( test -f $$INI_DST || cp $$INI_SRC $$INI_DST ) $$escape_expand(\\n)
+}

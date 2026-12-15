@@ -479,12 +479,13 @@ void DashboardWindow::setupUi() {
     baudBox_->setCurrentIndex(0);
     baudBox_->setToolTip(QStringLiteral("TKB V1.1 默认 250 kbps；500 kbps 供硬件配置测试"));hl->addWidget(baudBox_);
     connectButton_=button(QStringLiteral("● 开始连接"),"primary");hl->addWidget(connectButton_);
-#if ENABLE_SIMULATION_BUTTON
-    demoButton_=button(QStringLiteral("启动模拟"),"primary");
-    hl->addWidget(demoButton_);
-#else
-    demoButton_=nullptr;
-#endif
+    const QSettings uiConfig(QApplication::applicationDirPath()+QStringLiteral("/config/config.ini"),
+                             QSettings::IniFormat);
+    if(uiConfig.value(QStringLiteral("UI/EnableSimulationButton"),true).toBool()) {
+        demoButton_=button(QStringLiteral("启动模拟"),"primary");
+        hl->addWidget(demoButton_);
+        connect(demoButton_,&QPushButton::clicked,this,[this]{demo_?stopDemo():startDemo();});
+    }
     connection_=label(QStringLiteral("● 已断开"));hl->addWidget(connection_);
     outer->addWidget(top);
 
@@ -546,9 +547,6 @@ void DashboardWindow::setupUi() {
         spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     mainLayout->addWidget(stack_,1);body->addWidget(mainArea,1);outer->addLayout(body,1);
     connect(connectButton_,&QPushButton::clicked,this,[this]{toggleCan();});
-#if ENABLE_SIMULATION_BUTTON
-    connect(demoButton_,&QPushButton::clicked,this,[this]{demo_?stopDemo():startDemo();});
-#endif
 }
 
 void DashboardWindow::switchPage(int index) {
@@ -1312,7 +1310,7 @@ void DashboardWindow::toggleCan() {
     refreshUi();
 }
 void DashboardWindow::startDemo() {
-    if(can_->connected()) return;
+    if(!demoButton_ || can_->connected()) return;
     resetSession();
     demo_=true;demoStep_=0;demoTimer_->start();
     demoButton_->setText(QStringLiteral("停止模拟"));
