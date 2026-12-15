@@ -62,7 +62,7 @@ private:
     Telemetry telemetry_;
     std::array<FaultHistory,faultCount> history_{};
     QHash<quint32,qint64> previous_;
-    QLabel *faultSummary_=nullptr, *balance_=nullptr;
+    QLabel *faultSummary_=nullptr;
     QTableWidget *events_=nullptr;
     bool faultStale_=false;
     void appendSample(bool force=false);

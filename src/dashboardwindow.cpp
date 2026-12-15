@@ -724,7 +724,6 @@ QWidget *DashboardWindow::createCells() {
     l->addLayout(metricCards({"最高电压","最低电压","平均电压","压差 ΔV"},cellValues_,cellNotes_));
     auto *g=new GraphWidget(true);graphs_<<g;
     g->setBarValueDecimals(3);
-    balance_=label("--","muted");l->addWidget(balance_);
     l->addWidget(panel(QStringLiteral("单体电压分布 · 红色最高 / 紫色最低"),g),2);
     cellTable_=table({QStringLiteral("编号"),QStringLiteral("单体电压(V)"),QStringLiteral("偏差(mV)"),QStringLiteral("状态")});
     // Reserve space once. Live alarm text must not resize the other columns.
@@ -733,7 +732,7 @@ QWidget *DashboardWindow::createCells() {
         QStringLiteral("最低电压 · 本地阈值告警 · BMS 报单体欠压（未指定故障位置）"))+28);
     cellTable_->setWordWrap(false);
     auto *actions=new QWidget;auto *al=new QHBoxLayout(actions);al->setContentsMargins(0,0,0,0);
-    al->addWidget(label(QStringLiteral("仅展示已收到的电压数据，未上报显示 --"),"muted"));al->addStretch();
+    al->addStretch();
     auto *exp=button(QStringLiteral("导出 CSV"),"primary");al->addWidget(exp);
     connect(exp,&QPushButton::clicked,this,[this]{exportTable(cellTable_,QStringLiteral("cell_voltages.csv"));});
     l->addWidget(actions);
@@ -1665,14 +1664,6 @@ void DashboardWindow::refreshUi() {
     }
     const bool rankCells=count>0 && count==data_.cellCount && tableMin<tableMax;
     const double avg=count?sum/count:0;
-    const bool comparable=count==24 && telemetry_.comparable(nowMs) && data_.hasSummary;
-    const double diff=qAbs(sum-data_.packVoltage);
-    balance_->setText(QStringLiteral("有效 %1 / %2   ·   总压 %3 V   ·   单体合计 %4 V   ·   偏差 %5   ·   %6")
-        .arg(count).arg(data_.hasSummary?QString::number(data_.cellCount):"--")
-        .arg(data_.hasSummary?n(data_.packVoltage,1):"--",count==24?n(sum,3):"--",
-             comparable?n(diff,3)+" V":"--",!comparable?"等待同步的 24 节数据":
-             qRound(diff*1000)<=100?"一致（偏差 ≤ 0.1 V）":"偏差超过 0.1 V，请核对"));
-    balance_->setStyleSheet(comparable && qRound(diff*1000)>100?"color:#f5be43":"");
 
     // Reference pack specification is 24 x 3.2 V; not a BMS-reported nominal voltage.
     const QString nominalText=QStringLiteral("标称 76.8V (24×3.2V) · 均值 %1")
